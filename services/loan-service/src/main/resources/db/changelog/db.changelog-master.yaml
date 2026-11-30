@@ -1,0 +1,113 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-create-loans
+      author: minibank
+      changes:
+        - createTable:
+            tableName: loans
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+              - column:
+                  name: owner_subject
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+              - column:
+                  name: amount
+                  type: numeric(19,2)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: currency
+                  type: varchar(3)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: term_months
+                  type: integer
+                  constraints:
+                    nullable: false
+              - column:
+                  name: status
+                  type: varchar(20)
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: loans
+            indexName: idx_loans_owner_created
+            columns:
+              - column:
+                  name: owner_subject
+              - column:
+                  name: created_at
+  - changeSet:
+      id: 003-canonical-customer-ownership
+      author: minibank
+      changes:
+        - addColumn:
+            tableName: loans
+            columns:
+              - column:
+                  name: customer_id
+                  type: uuid
+        - createIndex:
+            tableName: loans
+            indexName: idx_loans_customer
+            columns:
+              - column:
+                  name: customer_id
+        - addColumn:
+            tableName: loans
+            columns:
+              - column:
+                  name: version
+                  type: bigint
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+  - changeSet:
+      id: 007-loan-catalog-applications
+      author: minibank
+      changes:
+        - renameTable:
+            oldTableName: loans
+            newTableName: legacy_loan_requests
+        - sqlFile:
+            path: loan-products-applications.sql
+            relativeToChangelogFile: true
+            splitStatements: true
+  - changeSet:
+      id: 008-loan-decision-integrity
+      author: minibank
+      dbms: postgresql
+      changes:
+        - sqlFile:
+            path: loan-integrity.sql
+            relativeToChangelogFile: true
+            splitStatements: false
+
+  - changeSet:
+      id: 010-staff-product-audit
+      author: minibank
+      changes:
+        - sqlFile:
+            path: staff-product-audit.sql
+            relativeToChangelogFile: true
+            splitStatements: true
+
+  - changeSet:
+      id: 011-loan-domain-outbox
+      author: minibank
+      changes:
+        - sql:
+            sql: CREATE TABLE loan_outbox (id UUID PRIMARY KEY, payload TEXT NOT NULL, created_at TIMESTAMP WITH TIME ZONE NOT NULL, next_attempt_at TIMESTAMP WITH TIME ZONE NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, published_at TIMESTAMP WITH TIME ZONE)

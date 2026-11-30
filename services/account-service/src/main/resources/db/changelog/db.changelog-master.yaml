@@ -1,0 +1,394 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-create-accounts
+      author: minibank
+      changes:
+        - createTable:
+            tableName: accounts
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+              - column:
+                  name: owner_subject
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+              - column:
+                  name: currency
+                  type: varchar(3)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: balance
+                  type: numeric(19,2)
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: accounts
+            indexName: idx_accounts_owner_created
+            columns:
+              - column:
+                  name: owner_subject
+              - column:
+                  name: created_at
+  - changeSet:
+      id: 003-canonical-customer-ownership
+      author: minibank
+      changes:
+        - addColumn:
+            tableName: accounts
+            columns:
+              - column:
+                  name: customer_id
+                  type: uuid
+        - createIndex:
+            tableName: accounts
+            indexName: idx_accounts_customer
+            columns:
+              - column:
+                  name: customer_id
+  - changeSet:
+      id: 004-account-ledger-schema
+      author: minibank
+      preConditions:
+        - onFail: HALT
+        - onFailMessage: Account ledger migration requires AZN accounts with nonnegative balances; reconcile legacy data explicitly.
+        - sqlCheck:
+            expectedResult: "0"
+            sql: SELECT COUNT(*) FROM accounts WHERE currency <> 'AZN' OR balance < 0
+      changes:
+        - createSequence:
+            sequenceName: account_number_seq
+            startValue: 1
+        - addColumn:
+            tableName: accounts
+            columns:
+              - column:
+                  name: account_number
+                  type: varchar(24)
+              - column:
+                  name: status
+                  type: varchar(16)
+                  defaultValue: ACTIVE
+                  constraints:
+                    nullable: false
+              - column:
+                  name: version
+                  type: bigint
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+        - sql:
+            sql: UPDATE accounts SET account_number = CONCAT('MB', LPAD(CAST(nextval('account_number_seq') AS VARCHAR), 16, '0'))
+        - addNotNullConstraint:
+            tableName: accounts
+            columnName: account_number
+            columnDataType: varchar(24)
+        - addUniqueConstraint:
+            tableName: accounts
+            columnNames: account_number
+            constraintName: uk_accounts_number
+        - addUniqueConstraint:
+            tableName: accounts
+            columnNames: id,currency
+            constraintName: uk_accounts_id_currency
+        - sql:
+            sql: ALTER TABLE accounts ADD CONSTRAINT ck_accounts_balance CHECK (balance >= 0)
+        - sql:
+            sql: ALTER TABLE accounts ADD CONSTRAINT ck_accounts_currency CHECK (currency = 'AZN')
+        - sql:
+            sql: ALTER TABLE accounts ADD CONSTRAINT ck_accounts_status CHECK (status IN ('ACTIVE','BLOCKED','CLOSED'))
+        - createTable:
+            tableName: account_operations
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+                    primaryKeyName: pk_account_operations
+              - column:
+                  name: idempotency_key
+                  type: varchar(128)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: type
+                  type: varchar(24)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: status
+                  type: varchar(16)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: reference_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: request_hash
+                  type: varchar(64)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: caller
+                  type: varchar(64)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: actor_subject
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: source_account_id
+                  type: uuid
+                  constraints:
+                    nullable: true
+              - column:
+                  name: destination_account_id
+                  type: uuid
+                  constraints:
+                    nullable: true
+              - column:
+                  name: amount
+                  type: numeric(19,2)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: currency
+                  type: varchar(3)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: description
+                  type: varchar(250)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: source_balance
+                  type: numeric(19,2)
+                  constraints:
+                    nullable: true
+              - column:
+                  name: destination_balance
+                  type: numeric(19,2)
+                  constraints:
+                    nullable: true
+              - column:
+                  name: created_at
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+        - addUniqueConstraint:
+            tableName: account_operations
+            columnNames: idempotency_key
+            constraintName: uk_operations_key
+        - addUniqueConstraint:
+            tableName: account_operations
+            columnNames: type,reference_id
+            constraintName: uk_operations_reference
+        - addUniqueConstraint:
+            tableName: account_operations
+            columnNames: id,currency
+            constraintName: uk_operations_id_currency
+        - addForeignKeyConstraint:
+            baseTableName: account_operations
+            baseColumnNames: source_account_id
+            referencedTableName: accounts
+            referencedColumnNames: id
+            constraintName: fk_operation_source_account_id
+        - addForeignKeyConstraint:
+            baseTableName: account_operations
+            baseColumnNames: destination_account_id
+            referencedTableName: accounts
+            referencedColumnNames: id
+            constraintName: fk_operation_destination_account_id
+        - createTable:
+            tableName: ledger_entries
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+                    primaryKeyName: pk_ledger_entries
+              - column:
+                  name: operation_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: account_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: direction
+                  type: varchar(8)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: amount
+                  type: numeric(19,2)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: currency
+                  type: varchar(3)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: booking_time
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+              - column:
+                  name: description
+                  type: varchar(250)
+                  constraints:
+                    nullable: false
+        - addUniqueConstraint:
+            tableName: ledger_entries
+            columnNames: operation_id,account_id,direction
+            constraintName: uk_ledger_operation_leg
+        - addForeignKeyConstraint:
+            baseTableName: ledger_entries
+            baseColumnNames: operation_id,currency
+            referencedTableName: account_operations
+            referencedColumnNames: id,currency
+            constraintName: fk_ledger_operation_currency
+        - addForeignKeyConstraint:
+            baseTableName: ledger_entries
+            baseColumnNames: account_id,currency
+            referencedTableName: accounts
+            referencedColumnNames: id,currency
+            constraintName: fk_ledger_account_currency
+        - createIndex:
+            tableName: ledger_entries
+            indexName: idx_ledger_account_booking
+            columns:
+              - column:
+                  name: account_id
+              - column:
+                  name: booking_time
+                  descending: true
+              - column:
+                  name: id
+                  descending: true
+        - sql:
+            sql: ALTER TABLE ledger_entries ADD CONSTRAINT ck_ledger_entry CHECK (amount > 0 AND currency = 'AZN' AND direction IN ('DEBIT','CREDIT'))
+        - sql:
+            sql: ALTER TABLE account_operations ADD CONSTRAINT ck_operation_amount CHECK (amount > 0 AND currency = 'AZN' AND status = 'POSTED')
+        - sql:
+            sql: >-
+              ALTER TABLE account_operations ADD CONSTRAINT ck_operation_shape CHECK (
+                (type = 'TRANSFER' AND source_account_id IS NOT NULL AND destination_account_id IS NOT NULL AND source_account_id <> destination_account_id AND source_balance IS NOT NULL AND source_balance >= 0 AND destination_balance IS NOT NULL AND destination_balance >= 0) OR
+                (type = 'DEPOSIT_FUNDING' AND source_account_id IS NOT NULL AND destination_account_id IS NULL AND source_balance IS NOT NULL AND source_balance >= 0 AND destination_balance IS NULL) OR
+                (type IN ('LOAN_DISBURSEMENT','DEV_INITIALIZATION','MIGRATION_OPENING') AND source_account_id IS NULL AND destination_account_id IS NOT NULL AND source_balance IS NULL AND destination_balance IS NOT NULL AND destination_balance >= 0))
+  - changeSet:
+      id: 005-ledger-opening-balances
+      author: minibank
+      dbms: postgresql
+      changes:
+        - sql:
+            sql: >-
+              INSERT INTO account_operations(id,idempotency_key,type,status,reference_id,request_hash,caller,actor_subject,
+                source_account_id,destination_account_id,amount,currency,description,source_balance,destination_balance,created_at)
+              SELECT gen_random_uuid(),'migration-opening:' || id,'MIGRATION_OPENING','POSTED',id,'migration-opening:' || id,
+                'migration',owner_subject,NULL,id,balance,currency,'Legacy opening balance at ledger migration',NULL,balance,CURRENT_TIMESTAMP FROM accounts WHERE balance > 0
+        - sql:
+            sql: >-
+              INSERT INTO ledger_entries(id,operation_id,account_id,direction,amount,currency,booking_time,description)
+              SELECT gen_random_uuid(),id,destination_account_id,'CREDIT',amount,currency,created_at,description
+              FROM account_operations WHERE type='MIGRATION_OPENING'
+  - changeSet:
+      id: 006-ledger-immutability-and-reconciliation
+      author: minibank
+      dbms: postgresql
+      changes:
+        - sqlFile:
+            path: ledger-integrity.sql
+            relativeToChangelogFile: true
+            splitStatements: false
+  - changeSet:
+      id: 007-durable-transfer-authorization-outcomes
+      author: minibank
+      changes:
+        - sqlFile:
+            path: transfer-intents.sql
+            relativeToChangelogFile: true
+            splitStatements: true
+  - changeSet:
+      id: 008-transfer-receipt-integrity
+      author: minibank
+      dbms: postgresql
+      changes:
+        - sqlFile:
+            path: transfer-intent-integrity.sql
+            relativeToChangelogFile: true
+            splitStatements: false
+  - changeSet:
+      id: 009-durable-loan-disbursements
+      author: minibank
+      changes:
+        - sqlFile:
+            path: loan-disbursement-intents.sql
+            relativeToChangelogFile: true
+            splitStatements: true
+  - changeSet:
+      id: 010-loan-disbursement-integrity
+      author: minibank
+      dbms: postgresql
+      changes:
+        - sqlFile:
+            path: loan-disbursement-integrity.sql
+            relativeToChangelogFile: true
+            splitStatements: false
+  - changeSet:
+      id: 011-deposit-liability-and-receipts
+      author: minibank
+      changes:
+        - sqlFile:
+            path: deposit-funding-intents.sql
+            relativeToChangelogFile: true
+            splitStatements: true
+        - sqlFile:
+            path: deposit-liabilities.sql
+            relativeToChangelogFile: true
+            splitStatements: true
+  - changeSet:
+      id: 012-deposit-funding-integrity
+      author: minibank
+      dbms: postgresql
+      changes:
+        - sqlFile:
+            path: deposit-funding-integrity.sql
+            relativeToChangelogFile: true
+            splitStatements: false
+        - sqlFile:
+            path: deposit-liability-integrity.sql
+            relativeToChangelogFile: true
+            splitStatements: false
+  - changeSet:
+      id: 013-deposit-historical-reconciliation
+      author: minibank
+      dbms: postgresql
+      changes:
+        - sqlFile:
+            path: deposit-historical-reconciliation.sql
+            relativeToChangelogFile: true
+            splitStatements: false

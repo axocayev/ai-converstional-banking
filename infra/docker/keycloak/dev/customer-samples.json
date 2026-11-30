@@ -1,0 +1,5 @@
+[
+  {"username":"demo","passwordEnv":"DEMO_USER_PASSWORD","firstName":"Demo","lastName":"Customer","email":"demo@example.test","phone":"+994500000001","status":"ACTIVE"},
+  {"username":"demo-other","passwordEnv":"DEMO_OTHER_CUSTOMER_PASSWORD","firstName":"Other","lastName":"Customer","email":"demo-other@example.test","phone":"+994500000002","status":"ACTIVE"},
+  {"username":"demo-blocked","passwordEnv":"DEMO_BLOCKED_CUSTOMER_PASSWORD","firstName":"Blocked","lastName":"Customer","email":"demo-blocked@example.test","phone":"+994500000003","status":"BLOCKED"}
+]

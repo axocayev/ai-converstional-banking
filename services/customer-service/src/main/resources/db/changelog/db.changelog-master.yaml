@@ -1,0 +1,279 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-create-customers
+      author: minibank
+      changes:
+        - createTable:
+            tableName: customers
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+              - column:
+                  name: owner_subject
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+              - column:
+                  name: full_name
+                  type: varchar(120)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: email
+                  type: varchar(254)
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: customers
+            indexName: idx_customers_owner_created
+            columns:
+              - column:
+                  name: owner_subject
+              - column:
+                  name: created_at
+  - changeSet:
+      id: 002-customer-identities
+      author: minibank
+      changes:
+        - createTable:
+            tableName: customer_identities
+            columns:
+              - column:
+                  name: subject
+                  type: varchar(255)
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: customer_id
+                  type: uuid
+                  constraints:
+                    unique: true
+                    nullable: false
+        - sql:
+            sql: >-
+              INSERT INTO customer_identities (subject, customer_id)
+              SELECT owner_subject, id FROM
+              (SELECT owner_subject, id, ROW_NUMBER() OVER
+              (PARTITION BY owner_subject ORDER BY created_at, id) AS row_num FROM customers) existing
+              WHERE row_num = 1
+  - changeSet:
+      id: 003-canonical-customer-ownership
+      author: minibank
+      changes:
+        - addColumn:
+            tableName: customers
+            columns:
+              - column:
+                  name: customer_id
+                  type: uuid
+        - createIndex:
+            tableName: customers
+            indexName: idx_customers_customer
+            columns:
+              - column:
+                  name: customer_id
+  - changeSet:
+      id: 004-customer-aggregate
+      author: minibank
+      preConditions:
+        - onFail: HALT
+        - onFailMessage: Canonical customer profiles contain duplicate normalized emails; correct contact data explicitly before upgrading.
+        - sqlCheck:
+            expectedResult: "0"
+            sql: >-
+              SELECT COUNT(*) FROM (SELECT LOWER(TRIM(email)) FROM
+              (SELECT email, ROW_NUMBER() OVER (PARTITION BY owner_subject ORDER BY created_at, id) AS position_in_subject FROM customers) canonical
+              WHERE position_in_subject = 1 GROUP BY LOWER(TRIM(email)) HAVING COUNT(*) > 1) duplicates
+      changes:
+        - sql:
+            sql: >-
+              INSERT INTO customer_identities (subject, customer_id)
+              SELECT owner_subject, COALESCE(customer_id, id) FROM
+              (SELECT id, owner_subject, customer_id, ROW_NUMBER() OVER (PARTITION BY owner_subject ORDER BY created_at, id) AS position_in_subject FROM customers) legacy
+              WHERE position_in_subject = 1 AND NOT EXISTS
+              (SELECT 1 FROM customer_identities ci WHERE ci.subject = legacy.owner_subject)
+        - renameTable:
+            oldTableName: customers
+            newTableName: customer_profiles_legacy
+        - createSequence:
+            sequenceName: customer_number_seq
+            startValue: 1
+            incrementBy: 1
+        - createTable:
+            tableName: customers
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+                    primaryKeyName: pk_customer_aggregate
+              - column:
+                  name: keycloak_user_id
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uk_customers_keycloak_user
+              - column:
+                  name: customer_number
+                  type: varchar(24)
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uk_customers_number
+              - column:
+                  name: first_name
+                  type: varchar(120)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: last_name
+                  type: varchar(120)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: email
+                  type: varchar(254)
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uk_customers_email
+              - column:
+                  name: phone
+                  type: varchar(16)
+                  constraints:
+                    nullable: true
+              - column:
+                  name: status
+                  type: varchar(16)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+              - column:
+                  name: version
+                  type: bigint
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+        - addForeignKeyConstraint:
+            baseTableName: customers
+            baseColumnNames: id
+            referencedTableName: customer_identities
+            referencedColumnNames: customer_id
+            constraintName: fk_customer_canonical_identity
+        - sql:
+            sql: >-
+              INSERT INTO customers (id, keycloak_user_id, customer_number, first_name, last_name, email, phone, status, created_at, updated_at, version)
+              SELECT ci.customer_id, legacy.owner_subject,
+              CONCAT('MB', LPAD(CAST(nextval('customer_number_seq') AS VARCHAR), 10, '0')),
+              CASE WHEN POSITION(' ' IN TRIM(full_name)) > 0 THEN SUBSTRING(TRIM(full_name) FROM 1 FOR POSITION(' ' IN TRIM(full_name)) - 1) ELSE TRIM(full_name) END,
+              CASE WHEN POSITION(' ' IN TRIM(full_name)) > 0 THEN TRIM(SUBSTRING(TRIM(full_name) FROM POSITION(' ' IN TRIM(full_name)) + 1)) ELSE 'Customer' END,
+              LOWER(TRIM(email)), NULL, 'ACTIVE', created_at, created_at, 0
+              FROM (SELECT p.*, ROW_NUMBER() OVER (PARTITION BY owner_subject ORDER BY created_at, id) AS position_in_subject FROM customer_profiles_legacy p) legacy
+              JOIN customer_identities ci ON ci.subject = legacy.owner_subject WHERE position_in_subject = 1
+        - sql:
+            sql: ALTER TABLE customers ADD CONSTRAINT ck_customers_status CHECK (status IN ('ACTIVE', 'BLOCKED'))
+        - sql:
+            sql: ALTER TABLE customers ADD CONSTRAINT ck_customers_email_normalized CHECK (email = LOWER(TRIM(email)))
+        - createTable:
+            tableName: customer_status_changes
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+                    primaryKeyName: pk_customer_status_change
+              - column:
+                  name: customer_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: previous_status
+                  type: varchar(16)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: new_status
+                  type: varchar(16)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: reason
+                  type: varchar(250)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: changed_by
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: changed_at
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+        - addForeignKeyConstraint:
+            baseTableName: customer_status_changes
+            baseColumnNames: customer_id
+            referencedTableName: customers
+            referencedColumnNames: id
+            constraintName: fk_customer_status_change
+        - createIndex:
+            tableName: customer_status_changes
+            indexName: idx_customer_status_change_customer
+            columns:
+              - column:
+                  name: customer_id
+  - changeSet:
+      id: 005-customer-identity-pair
+      author: minibank
+      changes:
+        - dropForeignKeyConstraint:
+            baseTableName: customers
+            constraintName: fk_customer_canonical_identity
+        - addUniqueConstraint:
+            tableName: customer_identities
+            columnNames: subject,customer_id
+            constraintName: uk_customer_identity_pair
+        - addForeignKeyConstraint:
+            baseTableName: customers
+            baseColumnNames: keycloak_user_id,id
+            referencedTableName: customer_identities
+            referencedColumnNames: subject,customer_id
+            constraintName: fk_customer_canonical_identity
+  - changeSet:
+      id: 010-staff-user-audit
+      author: minibank
+      changes:
+        - createTable:
+            tableName: staff_user_audit
+            columns:
+              - column: {name: id, type: uuid, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: target_subject, type: varchar(255), constraints: {nullable: false}}
+              - column: {name: actor_subject, type: varchar(255), constraints: {nullable: false}}
+              - column: {name: action, type: varchar(32), constraints: {nullable: false}}
+              - column: {name: occurred_at, type: timestamp with time zone, constraints: {nullable: false}}

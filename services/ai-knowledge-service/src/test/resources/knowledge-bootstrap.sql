@@ -1,0 +1,4 @@
+CREATE EXTENSION vector WITH SCHEMA public;
+CREATE ROLE knowledge_app LOGIN PASSWORD 'test-only-password' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+CREATE SCHEMA ai_knowledge AUTHORIZATION knowledge_app;
+GRANT USAGE ON SCHEMA public TO knowledge_app;

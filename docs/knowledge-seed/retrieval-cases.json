@@ -1,0 +1,5 @@
+[
+  {"query":"How are uncertain pending transfers handled?","expectedTitles":["Synthetic transfer policy"]},
+  {"query":"What does the demo deposit maturity estimate mean?","expectedTitles":["Synthetic deposit policy"]},
+  {"query":"Do transfers require an owned active account?","expectedTitles":["Synthetic transfer policy"]}
+]

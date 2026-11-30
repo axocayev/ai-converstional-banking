@@ -1,0 +1,3 @@
+package com.minibank.account;
+
+public enum OperationType { TRANSFER, LOAN_DISBURSEMENT, DEPOSIT_FUNDING, DEV_INITIALIZATION, MIGRATION_OPENING }

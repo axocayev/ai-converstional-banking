@@ -1,0 +1,432 @@
+name: minibank
+services:
+  postgres:
+    image: minibank-postgres-vector:17.6-0.8.2
+    build:
+      context: .
+      dockerfile: infra/docker/postgres-vector.Dockerfile
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_DB: minibank
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:?Set POSTGRES_ADMIN_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD}
+      CUSTOMER_DB_USER: ${CUSTOMER_DB_USER}
+      CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD}
+      ACCOUNT_DB_USER: ${ACCOUNT_DB_USER}
+      ACCOUNT_DB_PASSWORD: ${ACCOUNT_DB_PASSWORD}
+      CARD_DB_USER: ${CARD_DB_USER}
+      CARD_DB_PASSWORD: ${CARD_DB_PASSWORD}
+      TRANSFER_DB_USER: ${TRANSFER_DB_USER}
+      TRANSFER_DB_PASSWORD: ${TRANSFER_DB_PASSWORD}
+      LOAN_DB_USER: ${LOAN_DB_USER}
+      LOAN_DB_PASSWORD: ${LOAN_DB_PASSWORD}
+      DEPOSIT_DB_USER: ${DEPOSIT_DB_USER}
+      DEPOSIT_DB_PASSWORD: ${DEPOSIT_DB_PASSWORD}
+      KEYCLOAK_DB_USER: ${KEYCLOAK_DB_USER}
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [backend]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  postgres-init:
+    image: postgres:17.6-alpine
+    entrypoint: [/bin/sh, /init-schemas.sh]
+    environment:
+      AI_ORCHESTRATOR_DB_USER: ${AI_ORCHESTRATOR_DB_USER}
+      AI_ORCHESTRATOR_DB_PASSWORD: ${AI_ORCHESTRATOR_DB_PASSWORD}
+      AI_KNOWLEDGE_DB_USER: ${AI_KNOWLEDGE_DB_USER}
+      AI_KNOWLEDGE_DB_PASSWORD: ${AI_KNOWLEDGE_DB_PASSWORD}
+      PGHOST: postgres
+      POSTGRES_DB: minibank
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER}
+      PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD}
+      CUSTOMER_DB_USER: ${CUSTOMER_DB_USER}
+      CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD}
+      ACCOUNT_DB_USER: ${ACCOUNT_DB_USER}
+      ACCOUNT_DB_PASSWORD: ${ACCOUNT_DB_PASSWORD}
+      CARD_DB_USER: ${CARD_DB_USER}
+      CARD_DB_PASSWORD: ${CARD_DB_PASSWORD}
+      TRANSFER_DB_USER: ${TRANSFER_DB_USER}
+      TRANSFER_DB_PASSWORD: ${TRANSFER_DB_PASSWORD}
+      LOAN_DB_USER: ${LOAN_DB_USER}
+      LOAN_DB_PASSWORD: ${LOAN_DB_PASSWORD}
+      DEPOSIT_DB_USER: ${DEPOSIT_DB_USER}
+      DEPOSIT_DB_PASSWORD: ${DEPOSIT_DB_PASSWORD}
+      KEYCLOAK_DB_USER: ${KEYCLOAK_DB_USER}
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+    volumes:
+      - ./infra/docker/postgres/init-schemas.sh:/init-schemas.sh:ro
+    networks: [backend]
+    depends_on:
+      postgres: {condition: service_healthy}
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?Set RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}
+    ports:
+      - "127.0.0.1:15672:15672"
+    networks: [backend]
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4.2
+    command: [start-dev, --import-realm]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/minibank?currentSchema=keycloak
+      KC_DB_SCHEMA: keycloak
+      KC_DB_USERNAME: ${KEYCLOAK_DB_USER:?Set KEYCLOAK_DB_USER}
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Set KEYCLOAK_DB_PASSWORD}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:?Set KEYCLOAK_ADMIN}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD}
+      KC_HOSTNAME: http://localhost:8180
+      KC_HEALTH_ENABLED: "true"
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:?Set DEMO_USER_PASSWORD}
+      DEMO_OTHER_CUSTOMER_PASSWORD: ${DEMO_OTHER_CUSTOMER_PASSWORD:?Set DEMO_OTHER_CUSTOMER_PASSWORD}
+      DEMO_OPERATOR_PASSWORD: ${DEMO_OPERATOR_PASSWORD:?Set DEMO_OPERATOR_PASSWORD}
+      DEMO_BLOCKED_CUSTOMER_PASSWORD: ${DEMO_BLOCKED_CUSTOMER_PASSWORD:?Set DEMO_BLOCKED_CUSTOMER_PASSWORD}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?Set DEMO_ADMIN_PASSWORD}
+      ACCOUNT_SERVICE_CLIENT_SECRET: ${ACCOUNT_SERVICE_CLIENT_SECRET:?Set ACCOUNT_SERVICE_CLIENT_SECRET}
+      CARD_SERVICE_CLIENT_SECRET: ${CARD_SERVICE_CLIENT_SECRET:?Set CARD_SERVICE_CLIENT_SECRET}
+      TRANSFER_SERVICE_CLIENT_SECRET: ${TRANSFER_SERVICE_CLIENT_SECRET:?Set TRANSFER_SERVICE_CLIENT_SECRET}
+      LOAN_SERVICE_CLIENT_SECRET: ${LOAN_SERVICE_CLIENT_SECRET:?Set LOAN_SERVICE_CLIENT_SECRET}
+      DEPOSIT_SERVICE_CLIENT_SECRET: ${DEPOSIT_SERVICE_CLIENT_SECRET:?Set DEPOSIT_SERVICE_CLIENT_SECRET}
+      KEYCLOAK_ADMIN_SERVICE_SECRET: ${KEYCLOAK_ADMIN_SERVICE_SECRET:?Set KEYCLOAK_ADMIN_SERVICE_SECRET}
+      AI_TOOLS_CLIENT_SECRET: ${AI_TOOLS_CLIENT_SECRET:?Set AI_TOOLS_CLIENT_SECRET}
+    ports:
+      - "127.0.0.1:8180:8080"
+    volumes:
+      - ./infra/docker/keycloak/dev/minibank-realm.json:/opt/keycloak/data/import/minibank-realm.json:ro
+    networks: [backend]
+    depends_on:
+      postgres: {condition: service_healthy}
+      postgres-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD-SHELL, "bash -c 'exec 3<>/dev/tcp/localhost/9000; printf \"GET /health/ready HTTP/1.0\r\n\r\n\" >&3; head -n 1 <&3 | grep -q 200'"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 20
+  customer-service:
+    build:
+      context: .
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        MODULE: services:customer-service
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/minibank?currentSchema=customer
+      DB_USER: ${CUSTOMER_DB_USER}
+      DB_PASSWORD: ${CUSTOMER_DB_PASSWORD}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      JWT_ISSUER_URI: http://localhost:8180/realms/minibank
+      JWT_JWK_SET_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/certs
+      KEYCLOAK_ADMIN_SERVICE_SECRET: ${KEYCLOAK_ADMIN_SERVICE_SECRET:?Set KEYCLOAK_ADMIN_SERVICE_SECRET}
+      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+    ports:
+      - "127.0.0.1:${CUSTOMER_PORT:-8081}:8080"
+    networks: [backend]
+    depends_on:
+      postgres: {condition: service_healthy}
+      postgres-init: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+  account-service:
+    build:
+      context: .
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        MODULE: services:account-service
+    environment:
+      MINIBANK_DEMO_MODE: "true"
+      INTERNAL_CLIENT_ID: account-service
+      INTERNAL_CLIENT_SECRET: ${ACCOUNT_SERVICE_CLIENT_SECRET}
+      OAUTH_TOKEN_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/token
+      CUSTOMER_SERVICE_URL: http://customer-service:8080
+      ACCOUNT_SERVICE_URL: http://account-service:8080
+      DB_URL: jdbc:postgresql://postgres:5432/minibank?currentSchema=account
+      DB_USER: ${ACCOUNT_DB_USER}
+      DB_PASSWORD: ${ACCOUNT_DB_PASSWORD}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      JWT_ISSUER_URI: http://localhost:8180/realms/minibank
+      JWT_JWK_SET_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/certs
+    ports:
+      - "127.0.0.1:${ACCOUNT_PORT:-8082}:8080"
+    networks: [backend]
+    depends_on:
+      customer-service: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      postgres-init: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+  card-service:
+    build:
+      context: .
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        MODULE: services:card-service
+    environment:
+      INTERNAL_CLIENT_ID: card-service
+      CARD_EVENTS_ENABLED: ${CARD_EVENTS_ENABLED:-true}
+      CARD_OUTBOX_DELAY_MS: ${CARD_OUTBOX_DELAY_MS:-2000}
+      INTERNAL_CLIENT_SECRET: ${CARD_SERVICE_CLIENT_SECRET}
+      OAUTH_TOKEN_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/token
+      CUSTOMER_SERVICE_URL: http://customer-service:8080
+      ACCOUNT_SERVICE_URL: http://account-service:8080
+      DB_URL: jdbc:postgresql://postgres:5432/minibank?currentSchema=card
+      DB_USER: ${CARD_DB_USER}
+      DB_PASSWORD: ${CARD_DB_PASSWORD}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      JWT_ISSUER_URI: http://localhost:8180/realms/minibank
+      JWT_JWK_SET_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/certs
+    ports:
+      - "127.0.0.1:${CARD_PORT:-8083}:8080"
+    networks: [backend]
+    depends_on:
+      account-service: {condition: service_healthy}
+      customer-service: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      postgres-init: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+  transfer-service:
+    build:
+      context: .
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        MODULE: services:transfer-service
+    environment:
+      INTERNAL_CLIENT_ID: transfer-service
+      TRANSFER_EVENTS_ENABLED: ${TRANSFER_EVENTS_ENABLED:-true}
+      TRANSFER_RECONCILIATION_ENABLED: ${TRANSFER_RECONCILIATION_ENABLED:-true}
+      TRANSFER_RECONCILE_DELAY_MS: ${TRANSFER_RECONCILE_DELAY_MS:-5000}
+      TRANSFER_OUTBOX_DELAY_MS: ${TRANSFER_OUTBOX_DELAY_MS:-2000}
+      INTERNAL_CLIENT_SECRET: ${TRANSFER_SERVICE_CLIENT_SECRET}
+      OAUTH_TOKEN_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/token
+      CUSTOMER_SERVICE_URL: http://customer-service:8080
+      ACCOUNT_SERVICE_URL: http://account-service:8080
+      DB_URL: jdbc:postgresql://postgres:5432/minibank?currentSchema=transfer
+      DB_USER: ${TRANSFER_DB_USER}
+      DB_PASSWORD: ${TRANSFER_DB_PASSWORD}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      JWT_ISSUER_URI: http://localhost:8180/realms/minibank
+      JWT_JWK_SET_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/certs
+    ports:
+      - "127.0.0.1:${TRANSFER_PORT:-8084}:8080"
+    networks: [backend]
+    depends_on:
+      account-service: {condition: service_healthy}
+      customer-service: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      postgres-init: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+  loan-service:
+    build:
+      context: .
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        MODULE: services:loan-service
+    environment:
+      INTERNAL_CLIENT_ID: loan-service
+      LOAN_RECONCILIATION_ENABLED: ${LOAN_RECONCILIATION_ENABLED:-true}
+      LOAN_RECONCILE_DELAY_MS: ${LOAN_RECONCILE_DELAY_MS:-5000}
+      INTERNAL_CLIENT_SECRET: ${LOAN_SERVICE_CLIENT_SECRET}
+      OAUTH_TOKEN_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/token
+      CUSTOMER_SERVICE_URL: http://customer-service:8080
+      ACCOUNT_SERVICE_URL: http://account-service:8080
+      DB_URL: jdbc:postgresql://postgres:5432/minibank?currentSchema=loan
+      DB_USER: ${LOAN_DB_USER}
+      DB_PASSWORD: ${LOAN_DB_PASSWORD}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      JWT_ISSUER_URI: http://localhost:8180/realms/minibank
+      JWT_JWK_SET_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/certs
+    ports:
+      - "127.0.0.1:${LOAN_PORT:-8085}:8080"
+    networks: [backend]
+    depends_on:
+      account-service: {condition: service_healthy}
+      customer-service: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      postgres-init: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+  deposit-service:
+    build:
+      context: .
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        MODULE: services:deposit-service
+    environment:
+      INTERNAL_CLIENT_ID: deposit-service
+      INTERNAL_CLIENT_SECRET: ${DEPOSIT_SERVICE_CLIENT_SECRET}
+      OAUTH_TOKEN_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/token
+      CUSTOMER_SERVICE_URL: http://customer-service:8080
+      ACCOUNT_SERVICE_URL: http://account-service:8080
+      DEPOSIT_RECONCILIATION_ENABLED: ${DEPOSIT_RECONCILIATION_ENABLED:-true}
+      DEPOSIT_EVENTS_ENABLED: ${DEPOSIT_EVENTS_ENABLED:-true}
+      DB_URL: jdbc:postgresql://postgres:5432/minibank?currentSchema=deposit
+      DB_USER: ${DEPOSIT_DB_USER}
+      DB_PASSWORD: ${DEPOSIT_DB_PASSWORD}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      JWT_ISSUER_URI: http://localhost:8180/realms/minibank
+      JWT_JWK_SET_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/certs
+    ports:
+      - "127.0.0.1:${DEPOSIT_PORT:-8086}:8080"
+    networks: [backend]
+    depends_on:
+      account-service: {condition: service_healthy}
+      customer-service: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      postgres-init: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+  api-gateway:
+    build:
+      context: .
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        MODULE: apps:api-gateway
+    environment:
+      JWT_ISSUER_URI: http://localhost:8180/realms/minibank
+      JWT_JWK_SET_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/certs
+      CUSTOMER_SERVICE_URL: http://customer-service:8080
+      ACCOUNT_SERVICE_URL: http://account-service:8080
+      CARD_SERVICE_URL: http://card-service:8080
+      TRANSFER_SERVICE_URL: http://transfer-service:8080
+      LOAN_SERVICE_URL: http://loan-service:8080
+      DEPOSIT_SERVICE_URL: http://deposit-service:8080
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks: [backend]
+    depends_on:
+      customer-service: {condition: service_healthy}
+      account-service: {condition: service_healthy}
+      card-service: {condition: service_healthy}
+      transfer-service: {condition: service_healthy}
+      loan-service: {condition: service_healthy}
+      deposit-service: {condition: service_healthy}
+  frontend:
+    build:
+      context: frontend/internet-banking
+    ports:
+      - "127.0.0.1:3000:8080"
+    networks: [backend]
+    depends_on:
+      api-gateway: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:8080/]
+      interval: 15s
+      timeout: 3s
+      retries: 10
+  ai-orchestrator-service:
+    profiles: [ai]
+    build:
+      context: .
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        MODULE: services:ai-orchestrator-service
+    environment:
+      AI_BANKING_TOOLS_ENABLED: ${AI_BANKING_TOOLS_ENABLED:-true}
+      AI_BANK_MUTATIONS_ENABLED: ${AI_BANK_MUTATIONS_ENABLED:-false}
+      AI_TRANSFER_STEP_UP_AMOUNT: ${AI_TRANSFER_STEP_UP_AMOUNT:-0}
+      AI_TRANSFER_REQUIRED_ACR: ${AI_TRANSFER_REQUIRED_ACR:-}
+      AI_TOOLS_CLIENT_SECRET: ${AI_TOOLS_CLIENT_SECRET}
+      AI_BANK_HTTP_CONNECT_SECONDS: ${AI_BANK_HTTP_CONNECT_SECONDS:-3}
+      AI_BANK_HTTP_READ_SECONDS: ${AI_BANK_HTTP_READ_SECONDS:-8}
+      OAUTH_TOKEN_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/token
+      ACCOUNT_SERVICE_URL: http://account-service:8080
+      TRANSFER_SERVICE_URL: http://transfer-service:8080
+      LOAN_SERVICE_URL: http://loan-service:8080
+      DEPOSIT_SERVICE_URL: http://deposit-service:8080
+      CUSTOMER_SERVICE_URL: http://customer-service:8080
+      AI_ROUTING_ATTEMPTS: ${AI_ROUTING_ATTEMPTS:-1}
+      AI_AGENT_ATTEMPTS: ${AI_AGENT_ATTEMPTS:-1}
+      DB_URL: jdbc:postgresql://postgres:5432/minibank?currentSchema=ai_orchestrator
+      DB_USER: ${AI_ORCHESTRATOR_DB_USER}
+      DB_PASSWORD: ${AI_ORCHESTRATOR_DB_PASSWORD}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      AI_TEMPERATURE: ${AI_TEMPERATURE:-0.2}
+      AI_CONTEXT_WINDOW: ${AI_CONTEXT_WINDOW:-8192}
+      AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-1024}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-120}
+      AI_EMBED_TIMEOUT_SECONDS: ${AI_EMBED_TIMEOUT_SECONDS:-60}
+      AI_MAX_CONCURRENCY: ${AI_MAX_CONCURRENCY:-2}
+      AI_THINK: ${AI_THINK:-false}
+      JWT_ISSUER_URI: http://localhost:8180/realms/minibank
+      JWT_JWK_SET_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/certs
+    networks: [backend, ai-model]
+    depends_on:
+      postgres-init: {condition: service_completed_successfully}
+      keycloak: {condition: service_healthy}
+  clamav:
+    profiles: [ai]
+    image: minibank-clamav:1.4
+    build:
+      context: .
+      dockerfile: infra/docker/clamav.Dockerfile
+    networks: [backend]
+    volumes: [clamav-data:/var/lib/clamav]
+    healthcheck:
+      test: [CMD, clamdscan, "--ping=1"]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 120s
+  ai-knowledge-service:
+    profiles: [ai]
+    build:
+      context: .
+      dockerfile: infra/docker/backend.Dockerfile
+      args:
+        MODULE: services:ai-knowledge-service
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/minibank?currentSchema=ai_knowledge
+      DB_USER: ${AI_KNOWLEDGE_DB_USER}
+      DB_PASSWORD: ${AI_KNOWLEDGE_DB_PASSWORD}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      AI_TEMPERATURE: ${AI_TEMPERATURE:-0.2}
+      AI_CONTEXT_WINDOW: ${AI_CONTEXT_WINDOW:-8192}
+      AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-1024}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-120}
+      AI_EMBED_MODEL: ${AI_EMBED_MODEL:-nomic-embed-text}
+      KNOWLEDGE_SCAN_HOST: clamav
+      AI_EMBED_TIMEOUT_SECONDS: ${AI_EMBED_TIMEOUT_SECONDS:-60}
+      AI_MAX_CONCURRENCY: ${AI_MAX_CONCURRENCY:-2}
+      AI_THINK: ${AI_THINK:-false}
+      JWT_ISSUER_URI: http://localhost:8180/realms/minibank
+      JWT_JWK_SET_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/certs
+    networks: [backend, ai-model]
+    depends_on:
+      postgres-init: {condition: service_completed_successfully}
+      keycloak: {condition: service_healthy}
+
+volumes:
+  clamav-data:
+  ollama-data:
+  postgres-data:
+  rabbitmq-data:
+networks:
+  backend:
+  ai-model:

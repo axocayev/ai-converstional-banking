@@ -1,0 +1,41 @@
+{
+  "name": "minibank-internet-banking",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "lint": "eslint .",
+    "typecheck": "tsc -b --pretty false"
+  },
+  "dependencies": {
+    "@ant-design/icons": "6.0.2",
+    "@hookform/resolvers": "7.0.1",
+    "@tanstack/react-query": "5.105.1",
+    "antd": "5.27.4",
+    "decimal.js": "10.6.0",
+    "keycloak-js": "26.2.1",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "react-hook-form": "7.91.0",
+    "react-router-dom": "7.18.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@playwright/test": "1.64.1",
+    "@types/react": "19.1.13",
+    "@types/react-dom": "19.1.9",
+    "@vitejs/plugin-react": "5.0.3",
+    "eslint": "9.39.5",
+    "globals": "17.14.0",
+    "typescript": "5.9.2",
+    "typescript-eslint": "8.72.1",
+    "vite": "7.1.7",
+    "vitest": "3.2.4"
+  }
+}

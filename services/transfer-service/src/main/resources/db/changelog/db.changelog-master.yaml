@@ -1,0 +1,90 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-create-transfers
+      author: minibank
+      changes:
+        - createTable:
+            tableName: transfers
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+              - column:
+                  name: owner_subject
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+              - column:
+                  name: source_account_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: destination_account_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: amount
+                  type: numeric(19,2)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: currency
+                  type: varchar(3)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: status
+                  type: varchar(20)
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: transfers
+            indexName: idx_transfers_owner_created
+            columns:
+              - column:
+                  name: owner_subject
+              - column:
+                  name: created_at
+  - changeSet:
+      id: 003-canonical-customer-ownership
+      author: minibank
+      changes:
+        - addColumn:
+            tableName: transfers
+            columns:
+              - column:
+                  name: customer_id
+                  type: uuid
+        - createIndex:
+            tableName: transfers
+            indexName: idx_transfers_customer
+            columns:
+              - column:
+                  name: customer_id
+  - changeSet:
+      id: 006-internal-transfer-orchestration
+      author: minibank
+      changes:
+        - sqlFile:
+            path: internal-transfers.sql
+            relativeToChangelogFile: true
+            splitStatements: true
+  - changeSet:
+      id: 007-transfer-immutability
+      author: minibank
+      dbms: postgresql
+      changes:
+        - sqlFile:
+            path: transfer-integrity.sql
+            relativeToChangelogFile: true
+            splitStatements: false

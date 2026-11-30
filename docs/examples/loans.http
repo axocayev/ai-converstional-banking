@@ -1,0 +1,47 @@
+# Set real tokens only in local HTTP-client configuration; never commit credentials.
+@gateway = http://localhost:8080
+@customerToken = REPLACE_LOCALLY
+@approverToken = REPLACE_WITH_BANK_OPERATOR_OR_ADMIN_LOANS_APPROVE_TOKEN
+@accountId = REPLACE_WITH_OWN_ACTIVE_AZN_ACCOUNT
+@productId = 70000000-0000-4000-8000-000000000001
+@applicationId = REPLACE_FROM_RESPONSE
+@loanId = REPLACE_FROM_LOAN_HISTORY
+
+### Active catalogue; page is zero-based
+GET {{gateway}}/api/v1/loans/products?page=0&size=20
+Authorization: Bearer {{customerToken}}
+
+### Freeze a quote; keep key and body unchanged on retries
+POST {{gateway}}/api/v1/loans/applications
+Authorization: Bearer {{customerToken}}
+Idempotency-Key: example-loan-application-1
+Content-Type: application/json
+
+{"productId":"{{productId}}","disbursementAccountId":"{{accountId}}","amount":"1000.00","termMonths":12}
+
+### Own application history
+GET {{gateway}}/api/v1/loans/applications?page=0&size=20
+Authorization: Bearer {{customerToken}}
+
+### Staff review queue
+GET {{gateway}}/api/v1/loans/applications/review?status=SUBMITTED&page=0&size=20
+Authorization: Bearer {{approverToken}}
+
+### Simulated approval: 200 DISBURSED or 202 APPROVED/PENDING
+POST {{gateway}}/api/v1/loans/applications/{{applicationId}}/approve
+Authorization: Bearer {{approverToken}}
+
+### Alternative decision; only before approval
+POST {{gateway}}/api/v1/loans/applications/{{applicationId}}/reject
+Authorization: Bearer {{approverToken}}
+Content-Type: application/json
+
+{"reason":"Simulated rejection"}
+
+### Own immutable audit history
+GET {{gateway}}/api/v1/loans/applications/{{applicationId}}/audit?page=0&size=20
+Authorization: Bearer {{customerToken}}
+
+### Own disbursed loan balance and status
+GET {{gateway}}/api/v1/loans/{{loanId}}
+Authorization: Bearer {{customerToken}}

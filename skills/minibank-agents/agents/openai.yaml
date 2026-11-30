@@ -1,0 +1,4 @@
+interface:
+  display_name: "MiniBank Agents"
+  short_description: "Maintain banking agents and transfer approvals"
+  default_prompt: "Use $minibank-agents to implement or troubleshoot a MiniBank banking agent safely."

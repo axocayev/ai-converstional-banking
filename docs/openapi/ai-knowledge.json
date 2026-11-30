@@ -1,0 +1,505 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "AI-08 bank knowledge API",
+    "version": "1.0.0",
+    "description": "Admin mutations require ADMIN + knowledge:manage client permission/scope. Query requires human role + knowledge:read. Classification/permission clearance is derived only from the signed JWT."
+  },
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/api/v1/knowledge/documents": {
+      "get": {
+        "summary": "Admin: list current document metadata",
+        "responses": {
+          "200": {
+            "description": "Authorized metadata or snippets"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing/invalid JWT"
+          },
+          "403": {
+            "description": "Role, client permission or scope denied"
+          },
+          "404": {
+            "description": "Document not found"
+          },
+          "409": {
+            "description": "Expected version conflict"
+          },
+          "413": {
+            "description": "Upload too large"
+          },
+          "422": {
+            "description": "Unsafe, infected or unsupported document"
+          },
+          "429": {
+            "description": "Indexing capacity in use"
+          },
+          "503": {
+            "description": "Scanner/embedding service unavailable"
+          }
+        }
+      },
+      "post": {
+        "summary": "Admin: scan, parse, embed and atomically publish document",
+        "responses": {
+          "200": {
+            "description": "Authorized metadata or snippets"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing/invalid JWT"
+          },
+          "403": {
+            "description": "Role, client permission or scope denied"
+          },
+          "404": {
+            "description": "Document not found"
+          },
+          "409": {
+            "description": "Expected version conflict"
+          },
+          "413": {
+            "description": "Upload too large"
+          },
+          "422": {
+            "description": "Unsafe, infected or unsupported document"
+          },
+          "429": {
+            "description": "Indexing capacity in use"
+          },
+          "503": {
+            "description": "Scanner/embedding service unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file",
+                  "metadata"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "metadata": {
+                    "$ref": "#/components/schemas/Metadata"
+                  }
+                }
+              },
+              "encoding": {
+                "metadata": {
+                  "contentType": "application/json"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/documents/{id}": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Admin: current document metadata",
+        "responses": {
+          "200": {
+            "description": "Authorized metadata or snippets"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing/invalid JWT"
+          },
+          "403": {
+            "description": "Role, client permission or scope denied"
+          },
+          "404": {
+            "description": "Document not found"
+          },
+          "409": {
+            "description": "Expected version conflict"
+          },
+          "413": {
+            "description": "Upload too large"
+          },
+          "422": {
+            "description": "Unsafe, infected or unsupported document"
+          },
+          "429": {
+            "description": "Indexing capacity in use"
+          },
+          "503": {
+            "description": "Scanner/embedding service unavailable"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Admin: remove all document versions and vectors",
+        "responses": {
+          "200": {
+            "description": "Authorized metadata or snippets"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing/invalid JWT"
+          },
+          "403": {
+            "description": "Role, client permission or scope denied"
+          },
+          "404": {
+            "description": "Document not found"
+          },
+          "409": {
+            "description": "Expected version conflict"
+          },
+          "413": {
+            "description": "Upload too large"
+          },
+          "422": {
+            "description": "Unsafe, infected or unsupported document"
+          },
+          "429": {
+            "description": "Indexing capacity in use"
+          },
+          "503": {
+            "description": "Scanner/embedding service unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/documents/{id}/versions": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Admin: version metadata",
+        "responses": {
+          "200": {
+            "description": "Authorized metadata or snippets"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing/invalid JWT"
+          },
+          "403": {
+            "description": "Role, client permission or scope denied"
+          },
+          "404": {
+            "description": "Document not found"
+          },
+          "409": {
+            "description": "Expected version conflict"
+          },
+          "413": {
+            "description": "Upload too large"
+          },
+          "422": {
+            "description": "Unsafe, infected or unsupported document"
+          },
+          "429": {
+            "description": "Indexing capacity in use"
+          },
+          "503": {
+            "description": "Scanner/embedding service unavailable"
+          }
+        }
+      },
+      "post": {
+        "summary": "Admin: publish replacement using expected version",
+        "responses": {
+          "200": {
+            "description": "Authorized metadata or snippets"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing/invalid JWT"
+          },
+          "403": {
+            "description": "Role, client permission or scope denied"
+          },
+          "404": {
+            "description": "Document not found"
+          },
+          "409": {
+            "description": "Expected version conflict"
+          },
+          "413": {
+            "description": "Upload too large"
+          },
+          "422": {
+            "description": "Unsafe, infected or unsupported document"
+          },
+          "429": {
+            "description": "Indexing capacity in use"
+          },
+          "503": {
+            "description": "Scanner/embedding service unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file",
+                  "metadata"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "metadata": {
+                    "$ref": "#/components/schemas/Metadata"
+                  }
+                }
+              },
+              "encoding": {
+                "metadata": {
+                  "contentType": "application/json"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "query",
+            "name": "expectedVersion",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/knowledge/documents/{id}/reindex": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Admin: build new index version",
+        "responses": {
+          "200": {
+            "description": "Authorized metadata or snippets"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing/invalid JWT"
+          },
+          "403": {
+            "description": "Role, client permission or scope denied"
+          },
+          "404": {
+            "description": "Document not found"
+          },
+          "409": {
+            "description": "Expected version conflict"
+          },
+          "413": {
+            "description": "Upload too large"
+          },
+          "422": {
+            "description": "Unsafe, infected or unsupported document"
+          },
+          "429": {
+            "description": "Indexing capacity in use"
+          },
+          "503": {
+            "description": "Scanner/embedding service unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "expectedVersion"
+                ],
+                "properties": {
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/query": {
+      "post": {
+        "summary": "Reader: access-filtered current-version semantic/hybrid retrieval",
+        "responses": {
+          "200": {
+            "description": "Authorized metadata or snippets"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing/invalid JWT"
+          },
+          "403": {
+            "description": "Role, client permission or scope denied"
+          },
+          "404": {
+            "description": "Document not found"
+          },
+          "409": {
+            "description": "Expected version conflict"
+          },
+          "413": {
+            "description": "Upload too large"
+          },
+          "422": {
+            "description": "Unsafe, infected or unsupported document"
+          },
+          "429": {
+            "description": "Indexing capacity in use"
+          },
+          "503": {
+            "description": "Scanner/embedding service unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "text",
+                  "limit"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20
+                  },
+                  "hybrid": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "Metadata": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "classification",
+          "effectiveDate"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "classification": {
+            "type": "string",
+            "enum": [
+              "PUBLIC",
+              "CUSTOMER",
+              "STAFF",
+              "RESTRICTED"
+            ]
+          },
+          "effectiveDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "requiredPermissions": {
+            "type": "array",
+            "maxItems": 12,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9:-]{0,63}$"
+            }
+          }
+        }
+      }
+    }
+  }
+}

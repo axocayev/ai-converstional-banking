@@ -1,0 +1,84 @@
+databaseChangeLog:
+  - changeSet:
+      id: ai-foundation-001
+      author: minibank
+      changes:
+        - sql:
+            sql: CREATE TABLE ai_invocation_audit (id UUID PRIMARY KEY, actor_subject VARCHAR(255) NOT NULL, correlation_id VARCHAR(128) NOT NULL, outcome VARCHAR(32) NOT NULL, occurred_at TIMESTAMP WITH TIME ZONE NOT NULL)
+  - changeSet:
+      id: ai-orchestration-002
+      author: minibank
+      changes:
+        - sql:
+            sql: CREATE TABLE ai_graph_sessions (id UUID PRIMARY KEY, authenticated_subject VARCHAR(255) NOT NULL, customer_id UUID, conversation_summary VARCHAR(512) NOT NULL, version BIGINT NOT NULL DEFAULT 0, updated_at TIMESTAMP WITH TIME ZONE NOT NULL)
+  - changeSet:
+      id: ai-account-context-003
+      author: minibank
+      changes:
+        - sql:
+            sql: ALTER TABLE ai_graph_sessions ADD COLUMN selected_account_id UUID; ALTER TABLE ai_graph_sessions ADD COLUMN account_query VARCHAR(20) NOT NULL DEFAULT 'BALANCE'; ALTER TABLE ai_graph_sessions ADD COLUMN account_language VARCHAR(2) NOT NULL DEFAULT 'en'
+  - changeSet:
+      id: ai-pending-transfers-004
+      author: minibank
+      changes:
+        - sql:
+            sql: |
+              CREATE TABLE ai_pending_transfers (
+                id UUID PRIMARY KEY,
+                session_id UUID NOT NULL REFERENCES ai_graph_sessions(id),
+                actor_subject VARCHAR(255) NOT NULL,
+                customer_id UUID NOT NULL,
+                source_account_id UUID NOT NULL,
+                destination_account_id UUID NOT NULL,
+                amount NUMERIC(19,2) NOT NULL CHECK (amount > 0),
+                currency VARCHAR(3) NOT NULL CHECK (currency = 'AZN'),
+                reference VARCHAR(140),
+                idempotency_key VARCHAR(128) NOT NULL UNIQUE,
+                status VARCHAR(16) NOT NULL CHECK (status IN ('PREPARED','PROCESSING','COMPLETED','FAILED','UNKNOWN','CANCELLED','EXPIRED')),
+                transfer_id UUID,
+                created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+                expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+                updated_at TIMESTAMP WITH TIME ZONE NOT NULL,
+                version BIGINT NOT NULL DEFAULT 0,
+                CHECK (source_account_id <> destination_account_id)
+              );
+              CREATE INDEX ai_pending_transfers_owner ON ai_pending_transfers(actor_subject, customer_id, session_id);
+  - changeSet:
+      id: ai-conversation-messages-005
+      author: minibank
+      changes:
+        - sql:
+            sql: |
+              CREATE TABLE ai_chat_messages (
+                id UUID PRIMARY KEY,
+                session_id UUID NOT NULL REFERENCES ai_graph_sessions(id),
+                role VARCHAR(16) NOT NULL CHECK (role IN ('USER', 'ASSISTANT')),
+                content TEXT NOT NULL,
+                created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+                sequence BIGINT NOT NULL,
+                UNIQUE (session_id, sequence)
+              );
+              CREATE INDEX ai_chat_messages_session_created ON ai_chat_messages(session_id, created_at);
+  - changeSet:
+      id: ai-transfer-approval-006
+      author: minibank
+      changes:
+        - sqlFile:
+            path: ai-transfer-approval.sql
+            relativeToChangelogFile: true
+  - changeSet:
+      id: ai-transfer-integrity-007
+      author: minibank
+      dbms: postgresql
+      changes:
+        - sqlFile:
+            path: ai-transfer-integrity.sql
+            relativeToChangelogFile: true
+            splitStatements: false
+  - changeSet:
+      id: ai-feedback-verification-008
+      author: minibank
+      changes:
+        - sqlFile:
+            path: ai-feedback.sql
+            relativeToChangelogFile: true

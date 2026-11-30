@@ -1,0 +1,26 @@
+# Supply a real Keycloak CUSTOMER access token only in your local client.
+@gateway = http://localhost:8080
+@customerToken = REPLACE_LOCALLY
+@sourceAccountId = REPLACE_WITH_OWN_ACTIVE_FUNDED_AZN_ACCOUNT
+@destinationAccountId = REPLACE_WITH_ANY_ACTIVE_MINIBANK_AZN_ACCOUNT
+@transferId = REPLACE_FROM_RESPONSE_OR_LOCATION
+
+### Transfer; preserve this key and body across every retry
+POST {{gateway}}/api/v1/transfers
+Authorization: Bearer {{customerToken}}
+Idempotency-Key: example-transfer-1
+Content-Type: application/json
+
+{"sourceAccountId":"{{sourceAccountId}}","destinationAccountId":"{{destinationAccountId}}","amount":"12.34","currency":"AZN"}
+
+### 201 means confirmed complete. 202 means pending; GET is read-only.
+# A final rejection returns standard ApiError and Location identifying the FAILED resource.
+GET {{gateway}}/api/v1/transfers/{{transferId}}
+Authorization: Bearer {{customerToken}}
+
+### Own history (latest 100)
+GET {{gateway}}/api/v1/transfers
+Authorization: Bearer {{customerToken}}
+
+### If PENDING/AUTHORIZATION_REQUIRED, sign in again and retry the exact original POST.
+# Never change key, operation ID or destination to work around an ambiguous timeout.

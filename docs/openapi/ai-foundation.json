@@ -1,0 +1,566 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "MiniBank AI Foundation",
+    "version": "1.1.0"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8080"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/api/v1/ai/health": {
+      "get": {
+        "summary": "Cached chat and real tool capability readiness",
+        "responses": {
+          "200": {
+            "description": "Ready"
+          },
+          "503": {
+            "description": "Model or tool capability not ready"
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/chat": {
+      "post": {
+        "summary": "Subject-bound stateful multi-agent conversation with read-only mock specialists",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Model answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid message or token in message"
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "429": {
+            "description": "Model concurrency exhausted"
+          },
+          "503": {
+            "description": "Model not ready or request failed"
+          },
+          "404": {
+            "description": "Session not found or not owned by caller"
+          },
+          "409": {
+            "description": "Concurrent session update; retry message"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/transfers/{id}": {
+      "get": {
+        "summary": "Read and reconcile only; never executes a transfer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authoritative stored action and known bank receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferAction"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Explicit confirmation required or unknown fields"
+          },
+          "401": {
+            "description": "Valid customer bearer token required"
+          },
+          "403": {
+            "description": "Permission or additional bank authentication required"
+          },
+          "404": {
+            "description": "Owned action not found"
+          },
+          "409": {
+            "description": "Validation failed or action already confirmed"
+          },
+          "503": {
+            "description": "Bank validation unavailable"
+          },
+          "202": {
+            "description": "Authoritative stored action and known bank receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferAction"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/transfers/{id}/confirm": {
+      "post": {
+        "summary": "Explicit human confirmation of the immutable prepared transfer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authoritative stored action and known bank receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferAction"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Explicit confirmation required or unknown fields"
+          },
+          "401": {
+            "description": "Valid customer bearer token required"
+          },
+          "403": {
+            "description": "Permission or additional bank authentication required"
+          },
+          "404": {
+            "description": "Owned action not found"
+          },
+          "409": {
+            "description": "Validation failed or action already confirmed"
+          },
+          "503": {
+            "description": "Bank validation unavailable"
+          },
+          "202": {
+            "description": "Authoritative stored action and known bank receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferAction"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "confirmed"
+                ],
+                "properties": {
+                  "confirmed": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/transfers/{id}/cancel": {
+      "post": {
+        "summary": "Cancel an unconfirmed action",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authoritative stored action and known bank receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferAction"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Explicit confirmation required or unknown fields"
+          },
+          "401": {
+            "description": "Valid customer bearer token required"
+          },
+          "403": {
+            "description": "Permission or additional bank authentication required"
+          },
+          "404": {
+            "description": "Owned action not found"
+          },
+          "409": {
+            "description": "Validation failed or action already confirmed"
+          },
+          "503": {
+            "description": "Bank validation unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/sessions/{id}/transfers": {
+      "get": {
+        "summary": "Restore owned transfer actions for a conversation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved previews and receipts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TransferAction"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Valid customer bearer token required"
+          },
+          "403": {
+            "description": "Permission or additional bank authentication required"
+          },
+          "404": {
+            "description": "Owned action not found"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/messages/{id}/feedback": {
+      "put": {
+        "summary": "Rate an owned document answer; CUSTOMER + knowledge:read permission/scope",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "helpful"
+                ],
+                "properties": {
+                  "helpful": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "nullable": true,
+                    "enum": [
+                      "NOT_RELEVANT",
+                      "INCORRECT",
+                      "INCOMPLETE",
+                      "OTHER",
+                      null
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Vote stored or replaced; one row per answer"
+          },
+          "400": {
+            "description": "Invalid vote or forged fields"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role, permission or scope denied"
+          },
+          "404": {
+            "description": "Owned verified-answer record not found"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/feedback/summary": {
+      "get": {
+        "summary": "Admin-only feedback summary; knowledge:manage permission/scope. Last 30 days; up to 100 groups; no message content or customer identities.",
+        "responses": {
+          "200": {
+            "description": "Grouped outcomes, source references, votes and counts"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin permission/scope denied"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "ConversationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Omit for a new server-generated session; otherwise supply an existing owned session ID."
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        }
+      },
+      "ConversationResponse": {
+        "type": "object",
+        "required": [
+          "conversationId",
+          "answer",
+          "model",
+          "correlationId"
+        ],
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "answer": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "correlationId": {
+            "type": "string"
+          },
+          "transferAction": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TransferAction"
+              }
+            ],
+            "nullable": true
+          },
+          "messageId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Persisted assistant message ID"
+          },
+          "verification": {
+            "$ref": "#/components/schemas/AnswerVerification"
+          }
+        }
+      },
+      "TransferAction": {
+        "type": "object",
+        "required": [
+          "actionId",
+          "source",
+          "destination",
+          "amount",
+          "currency",
+          "expiresAt",
+          "status"
+        ],
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PREPARED",
+              "PROCESSING",
+              "COMPLETED",
+              "FAILED",
+              "UNKNOWN",
+              "CANCELLED",
+              "EXPIRED"
+            ]
+          },
+          "receiptReference": {
+            "type": "string",
+            "nullable": true
+          },
+          "failureCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "actionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "transferId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AnswerVerification": {
+        "type": "object",
+        "description": "Server-owned source verification metadata; no source text or financial authority.",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "VERIFIED",
+              "NEEDS_CLARIFICATION",
+              "DENIED",
+              "UNAVAILABLE"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "documentId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "documentVersion": {
+            "type": "integer",
+            "nullable": true
+          },
+          "page": {
+            "type": "integer",
+            "nullable": true
+          },
+          "clause": {
+            "type": "string",
+            "nullable": true
+          },
+          "evidenceChecksum": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      }
+    }
+  }
+}

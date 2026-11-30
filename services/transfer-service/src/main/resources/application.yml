@@ -1,0 +1,62 @@
+spring:
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+  application:
+    name: transfer-service
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+  rabbitmq:
+    connection-timeout: 3s
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:}
+    password: ${RABBITMQ_PASSWORD:}
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          audiences: ${JWT_AUDIENCE:minibank-api}
+          issuer-uri: ${JWT_ISSUER_URI:http://localhost:8180/realms/minibank}
+          jwk-set-uri: ${JWT_JWK_SET_URI:http://localhost:8180/realms/minibank/protocol/openid-connect/certs}
+server:
+  port: ${SERVER_PORT:8084}
+  error:
+    include-message: never
+management:
+  health:
+    rabbit:
+      enabled: ${TRANSFER_EVENTS_ENABLED:true}
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+logging:
+  structured:
+    format:
+      console: logstash
+minibank:
+  transfers:
+    rabbit-enabled: ${TRANSFER_EVENTS_ENABLED:true}
+    reconciliation-enabled: ${TRANSFER_RECONCILIATION_ENABLED:true}
+    reconcile-delay-ms: ${TRANSFER_RECONCILE_DELAY_MS:5000}
+    outbox-delay-ms: ${TRANSFER_OUTBOX_DELAY_MS:2000}
+  identity:
+    remote: true

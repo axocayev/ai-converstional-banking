@@ -1,0 +1,35 @@
+# Supply real Keycloak tokens from your local session; never commit tokens.
+@gateway = http://localhost:8080
+@accounts = http://localhost:8082
+@customerToken = REPLACE_IN_LOCAL_CLIENT
+@serviceToken = REPLACE_WITH_SCOPED_TRANSFER_SERVICE_TOKEN
+@accountId = 00000000-0000-0000-0000-000000000001
+@recipientId = 00000000-0000-0000-0000-000000000002
+
+### Open zero-balance account
+POST {{gateway}}/api/v1/accounts
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{"currency":"AZN"}
+
+### Own accounts
+GET {{gateway}}/api/v1/accounts
+Authorization: Bearer {{customerToken}}
+
+### Own account history; page is zero-based
+GET {{gateway}}/api/v1/accounts/{{accountId}}/transactions?page=0&size=20
+Authorization: Bearer {{customerToken}}
+
+### Internal atomic posting (not routed by gateway). Retain IDs/key across retries.
+POST {{accounts}}/internal/v1/account-operations/transfers
+Authorization: Bearer {{serviceToken}}
+X-Customer-Authorization: Bearer {{customerToken}}
+Idempotency-Key: example-transfer-1
+Content-Type: application/json
+
+{"operationId":"10000000-0000-0000-0000-000000000001","transferId":"20000000-0000-0000-0000-000000000001","sourceAccountId":"{{accountId}}","destinationAccountId":"{{recipientId}}","amount":"1.23","currency":"AZN","description":"Example transfer"}
+
+### Recover committed result using a token with operations:read scope
+GET {{accounts}}/internal/v1/account-operations/10000000-0000-0000-0000-000000000001
+Authorization: Bearer {{serviceToken}}

@@ -1,0 +1,5 @@
+[
+  {"file":"transfer-demo.md","title":"Synthetic transfer policy","classification":"CUSTOMER","effectiveDate":"2026-01-01","requiredPermissions":["transfers:create"]},
+  {"file":"deposit-demo.md","title":"Synthetic deposit policy","classification":"CUSTOMER","effectiveDate":"2026-01-01","requiredPermissions":["deposits:open"]},
+  {"file":"staff-demo.md","title":"Synthetic staff review policy","classification":"STAFF","effectiveDate":"2026-01-01","requiredPermissions":["applications:review"]}
+]

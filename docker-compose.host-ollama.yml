@@ -1,0 +1,15 @@
+# Use the Ollama server on the Docker Desktop host. Start with:
+# docker compose -f docker-compose.yml -f docker-compose.host-ollama.yml --profile ai up -d ai-orchestrator-service ai-knowledge-service
+services:
+  ai-orchestrator-service:
+    environment:
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+    depends_on: !override
+      postgres-init: {condition: service_completed_successfully}
+      keycloak: {condition: service_healthy}
+  ai-knowledge-service:
+    environment:
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+    depends_on: !override
+      postgres-init: {condition: service_completed_successfully}
+      keycloak: {condition: service_healthy}

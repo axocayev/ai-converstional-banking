@@ -1,0 +1,85 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-create-deposits
+      author: minibank
+      changes:
+        - createTable:
+            tableName: deposits
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+              - column:
+                  name: owner_subject
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+              - column:
+                  name: amount
+                  type: numeric(19,2)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: currency
+                  type: varchar(3)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: term_months
+                  type: integer
+                  constraints:
+                    nullable: false
+              - column:
+                  name: status
+                  type: varchar(20)
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: deposits
+            indexName: idx_deposits_owner_created
+            columns:
+              - column:
+                  name: owner_subject
+              - column:
+                  name: created_at
+  - changeSet:
+      id: 003-canonical-customer-ownership
+      author: minibank
+      changes:
+        - addColumn:
+            tableName: deposits
+            columns:
+              - column:
+                  name: customer_id
+                  type: uuid
+        - createIndex:
+            tableName: deposits
+            indexName: idx_deposits_customer
+            columns:
+              - column:
+                  name: customer_id
+  - changeSet:
+      id: 004-deposit-products-and-funded-accounts
+      author: minibank
+      changes:
+        - sqlFile:
+            path: deposit-products.sql
+            relativeToChangelogFile: true
+            splitStatements: true
+
+  - changeSet:
+      id: 010-staff-product-audit
+      author: minibank
+      changes:
+        - sqlFile:
+            path: staff-product-audit.sql
+            relativeToChangelogFile: true
+            splitStatements: true

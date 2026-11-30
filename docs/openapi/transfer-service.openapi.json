@@ -1,0 +1,741 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MiniBank Internal Money Transfers",
+    "version": "6.0.0",
+    "description": "Customer transfers backed by the account-service atomic ledger, stable idempotency, durable outcome reconciliation and completion outbox. No public arbitrary balance changes."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8080",
+      "description": "Gateway"
+    },
+    {
+      "url": "http://localhost:8084",
+      "description": "Transfer-service"
+    }
+  ],
+  "paths": {
+    "/api/v1/transfers": {
+      "post": {
+        "summary": "Execute an internal MiniBank money transfer",
+        "description": "CUSTOMER + transfers:create permission and OAuth scope. Customer ID derives from the signed subject. Source ownership is checked by account-service; recipient may belong to another active customer. A stable account operation posts both legs atomically. Reuse the same key/body on retries. A timeout/unknown outcome returns PENDING, never a fabricated failure. Identical replay returns the existing resource at its current state. Money moves through synchronous account-service calls, not RabbitMQ.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            "description": "Scoped to the authenticated subject; legacy: prefix is reserved."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTransfer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Confirmed COMPLETED transfer (including identical completed replay)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transfer"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                },
+                "description": "Transfer resource URI."
+              }
+            }
+          },
+          "202": {
+            "description": "Durably PENDING; follow Location or retry the identical POST with a current customer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transfer"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                },
+                "description": "Transfer resource URI."
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input, missing key or submitted ownership fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid/expired/wrong-audience JWT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing role/permission/scope, blocked customer or confirmed blocked recipient",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Present when a durable FAILED transfer exists; GET this URI with the same customer token.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Foreign/missing source, transfer or confirmed missing recipient",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Present when a durable FAILED transfer exists; GET this URI with the same customer token.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency conflict or confirmed posting rejection (insufficient funds, inactive account, balance limit)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Present when a durable FAILED transfer exists; GET this URI with the same customer token.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unsupported currency",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Identity or preflight dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "List own latest 100 transfers",
+        "description": "CUSTOMER + transfers:create permission/scope. Newest creation first; GET never initiates a posting. Foreign/submitted customer IDs grant no access.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owned transfers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "$ref": "#/components/schemas/Transfer"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input, missing key or submitted ownership fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid/expired/wrong-audience JWT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing role/permission/scope, blocked customer or confirmed blocked recipient",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Present when a durable FAILED transfer exists; GET this URI with the same customer token.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Foreign/missing source, transfer or confirmed missing recipient",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Present when a durable FAILED transfer exists; GET this URI with the same customer token.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency conflict or confirmed posting rejection (insufficient funds, inactive account, balance limit)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Present when a durable FAILED transfer exists; GET this URI with the same customer token.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unsupported currency",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Identity or preflight dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/transfers/{id}": {
+      "get": {
+        "summary": "Read own transfer and current outcome",
+        "description": "CUSTOMER + transfers:create permission/scope. Foreign identifiers return 404. PENDING failureCode is diagnostic only. GET does not move funds.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owned transfer, including FAILED/PENDING status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transfer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input, missing key or submitted ownership fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid/expired/wrong-audience JWT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing role/permission/scope, blocked customer or confirmed blocked recipient",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Present when a durable FAILED transfer exists; GET this URI with the same customer token.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Foreign/missing source, transfer or confirmed missing recipient",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Present when a durable FAILED transfer exists; GET this URI with the same customer token.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency conflict or confirmed posting rejection (insufficient funds, inactive account, balance limit)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Present when a durable FAILED transfer exists; GET this URI with the same customer token.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unsupported currency",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Identity or preflight dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/transfers/by-idempotency-key": {
+      "get": {
+        "summary": "Read owned authoritative receipt without initiating a posting",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current transfer receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transfer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Customer transfer scope required"
+          },
+          "404": {
+            "description": "Owned transfer not found"
+          }
+        }
+      }
+    },
+    "/api/v1/transfers/operations/{operationId}": {
+      "get": {
+        "summary": "Read owned authoritative receipt without initiating a posting",
+        "parameters": [
+          {
+            "name": "operationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current transfer receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transfer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Customer transfer scope required"
+          },
+          "404": {
+            "description": "Owned transfer not found"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "timestamp",
+          "status",
+          "code",
+          "message",
+          "path",
+          "correlationId",
+          "fieldErrors"
+        ],
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "correlationId": {
+            "type": "string"
+          },
+          "fieldErrors": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "CreateTransfer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceAccountId",
+          "destinationAccountId",
+          "amount",
+          "currency"
+        ],
+        "properties": {
+          "sourceAccountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "destinationAccountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "oneOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "exclusiveMaximum": 100000000000000000,
+                "multipleOf": 0.01
+              },
+              {
+                "type": "string",
+                "pattern": "^\\d{1,17}(\\.\\d{1,2})?$"
+              }
+            ]
+          },
+          "currency": {
+            "const": "AZN"
+          }
+        }
+      },
+      "Transfer": {
+        "type": "object",
+        "required": [
+          "id",
+          "customerId",
+          "sourceAccountId",
+          "destinationAccountId",
+          "amount",
+          "currency",
+          "status",
+          "idempotencyKey",
+          "reference",
+          "operationId",
+          "createdAt",
+          "completedAt",
+          "failureCode",
+          "failureHttpStatus"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "customerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sourceAccountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "destinationAccountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^\\d{1,17}\\.\\d{2}$",
+            "example": "12.34"
+          },
+          "currency": {
+            "type": "string",
+            "example": "AZN",
+            "description": "New transfers support AZN; failed legacy request records can retain earlier currency values."
+          },
+          "status": {
+            "enum": [
+              "PENDING",
+              "COMPLETED",
+              "FAILED"
+            ]
+          },
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string",
+            "example": "MBT-11111111-1111-4111-8111-111111111111"
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "failureCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Terminal reason for FAILED, or diagnostic for PENDING; never proof that funds did not move."
+          },
+          "failureHttpStatus": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      },
+      "TransferCompleted": {
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "eventType": {
+            "const": "TransferCompleted"
+          },
+          "schemaVersion": {
+            "const": 1
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "transferId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "customerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sourceAccountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "destinationAccountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^\\d{1,17}\\.\\d{2}$",
+            "example": "12.34"
+          },
+          "currency": {
+            "const": "AZN"
+          },
+          "reference": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  }
+}

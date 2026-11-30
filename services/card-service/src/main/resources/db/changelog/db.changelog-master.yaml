@@ -1,0 +1,98 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-create-cards
+      author: minibank
+      changes:
+        - createTable:
+            tableName: cards
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+              - column:
+                  name: owner_subject
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+              - column:
+                  name: account_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: label
+                  type: varchar(80)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: status
+                  type: varchar(20)
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: cards
+            indexName: idx_cards_owner_created
+            columns:
+              - column:
+                  name: owner_subject
+              - column:
+                  name: created_at
+  - changeSet:
+      id: 003-canonical-customer-ownership
+      author: minibank
+      changes:
+        - addColumn:
+            tableName: cards
+            columns:
+              - column:
+                  name: customer_id
+                  type: uuid
+        - createIndex:
+            tableName: cards
+            indexName: idx_cards_customer
+            columns:
+              - column:
+                  name: customer_id
+  - changeSet:
+      id: 005-card-products-orders
+      author: minibank
+      changes:
+        - renameTable:
+            oldTableName: cards
+            newTableName: legacy_card_requests
+        - sqlFile:
+            path: card-products-orders.sql
+            relativeToChangelogFile: true
+            splitStatements: true
+  - changeSet:
+      id: 006-card-postgres-integrity
+      author: minibank
+      dbms: postgresql
+      changes:
+        - sqlFile:
+            path: card-integrity.sql
+            relativeToChangelogFile: true
+            splitStatements: false
+
+  - changeSet:
+      id: 010-staff-product-audit
+      author: minibank
+      changes:
+        - sqlFile:
+            path: staff-product-audit.sql
+            relativeToChangelogFile: true
+            splitStatements: true
+  - changeSet:
+      id: 011-notification-inbox
+      author: minibank
+      changes:
+        - sql:
+            sql: CREATE TABLE notification_inbox (event_id UUID PRIMARY KEY, event_type VARCHAR(80) NOT NULL, correlation_id VARCHAR(128) NOT NULL, received_at TIMESTAMP WITH TIME ZONE NOT NULL)

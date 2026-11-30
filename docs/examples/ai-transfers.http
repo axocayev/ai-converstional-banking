@@ -1,0 +1,64 @@
+# Set a real customer token in your local client only. Never paste it into chat.
+@gateway = http://localhost:8080
+@customerToken = REPLACE_LOCALLY
+@sourceAccountId = REPLACE_WITH_OWN_ACTIVE_FUNDED_AZN_ACCOUNT
+@destinationAccountId = REPLACE_WITH_ACTIVE_AZN_RECIPIENT
+@conversationId = REPLACE_FROM_CHAT_RESPONSE
+@actionId = REPLACE_FROM_SERVER_TRANSFER_PREVIEW
+
+### Preparation is not authorization and cannot move money
+POST {{gateway}}/api/v1/ai/chat
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{"message":"Send 12.30 AZN from {{sourceAccountId}} to {{destinationAccountId}} reference \"Lunch\""}
+
+### Restore previews after refresh or interruption
+GET {{gateway}}/api/v1/ai/sessions/{{conversationId}}/transfers
+Authorization: Bearer {{customerToken}}
+
+### Only submit after the human reviews the exact server preview
+POST {{gateway}}/api/v1/ai/transfers/{{actionId}}/confirm
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{"confirmed":true}
+
+### Read/reconcile; never initiates a payment. 202 is an uncertain or processing outcome.
+GET {{gateway}}/api/v1/ai/transfers/{{actionId}}
+Authorization: Bearer {{customerToken}}
+
+### Cancel only while PREPARED. PROCESSING/UNKNOWN cannot be cancelled.
+POST {{gateway}}/api/v1/ai/transfers/{{actionId}}/cancel
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{}
+
+### Start a guided transfer conversation (no funds move)
+POST {{gateway}}/api/v1/ai/chat
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{"message":"I want to transfer"}
+
+### Use conversationId from that response; the assistant asks for the recipient next
+POST {{gateway}}/api/v1/ai/chat
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{"conversationId":"{{conversationId}}","message":"account-1"}
+
+### The assistant validates the recipient and asks for the amount
+POST {{gateway}}/api/v1/ai/chat
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{"conversationId":"{{conversationId}}","message":"{{destinationAccountId}}"}
+
+### A bare number now fills only the requested AZN amount and creates a preview
+POST {{gateway}}/api/v1/ai/chat
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{"conversationId":"{{conversationId}}","message":"77"}
