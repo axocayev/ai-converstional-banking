@@ -1,17 +1,29 @@
 package com.minibank.transfer;
 
+import java.time.*;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 @Service
 public class TransferProcessor {
-    private final TransferTransactions transactions;private final AccountPostingClient account;
-    public TransferProcessor(TransferTransactions transactions,AccountPostingClient account) { this.transactions=transactions;this.account=account; }
+    private final TransferTransactions transactions;private final AccountPostingClient account;private final Duration authorizationTtl;
+    public TransferProcessor(TransferTransactions transactions,AccountPostingClient account,@Value("${minibank.transfers.authorization-ttl:15m}") Duration authorizationTtl) {
+        this.transactions=transactions;this.account=account;this.authorizationTtl=authorizationTtl;
+    }
     public void advance(UUID id,String customerAccessToken) {
         var claimed=transactions.claim(id);if(claimed.isEmpty()) return;var work=claimed.get();
         try {
             var known=account.outcome(work.operationId());
             if(known.isPresent() && terminal(work,known.get())) { transactions.finish(work,known.get());return; }
-            if(known.isEmpty() && customerAccessToken==null) { transactions.pending(work,"AUTHORIZATION_REQUIRED");return; }
+            if(known.isEmpty() && customerAccessToken==null) {
+                if(work.createdAt().plus(authorizationTtl).isAfter(Instant.now())) { transactions.pending(work,"AUTHORIZATION_REQUIRED");return; }
+                // Only the ledger's durable rejection may fail the transfer; a late authorization could otherwise still move funds.
+                account.expire(work);
+                var expired=account.outcome(work.operationId());
+                if(expired.isPresent() && terminal(work,expired.get())) transactions.finish(work,expired.get());
+                else transactions.pending(work,"POSTING_OUTCOME_UNKNOWN");
+                return;
+            }
             if(known.isPresent() && (!validIdentity(work,known.get()) || !"AUTHORIZED".equals(known.get().status()))) { transactions.pending(work,"POSTING_RESPONSE_INVALID");return; }
             try { account.post(work,customerAccessToken); }
             catch(RuntimeException uncertain) {

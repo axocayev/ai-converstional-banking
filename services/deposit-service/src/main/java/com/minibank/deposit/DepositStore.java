@@ -34,7 +34,7 @@ public class DepositStore {
  public List<Application> applications(UUID customer,int limit,int offset){return jdbc.query("select * from deposit_applications where customer_id=? order by created_at desc,id desc limit ? offset ?",APP,customer,limit,offset);}
  public List<Account> accounts(UUID customer,int limit,int offset){return jdbc.query("select * from deposit_accounts where customer_id=? order by created_at desc,id desc limit ? offset ?",ACCOUNT,customer,limit,offset);}
  public Account account(UUID id,UUID customer){return jdbc.query("select * from deposit_accounts where id=? and customer_id=?",ACCOUNT,id,customer).stream().findFirst().orElseThrow(DepositProblem::missing);}
- public List<UUID> pending(){return jdbc.queryForList("select id from deposit_applications where status in ('REQUESTED','FUNDED') and next_attempt_at<=? order by next_attempt_at,id limit 20",UUID.class,Timestamp.from(Instant.now()));}
+ public List<UUID> pending(){return jdbc.queryForList("select id from deposit_applications where (status='REQUESTED' or (status='FUNDED' and deposit_account_id is null)) and next_attempt_at<=? order by next_attempt_at,id limit 20",UUID.class,Timestamp.from(Instant.now()));}
  public void defer(UUID id){jdbc.update("update deposit_applications set next_attempt_at=?,updated_at=? where id=? and status='REQUESTED'",Timestamp.from(Instant.now().plusSeconds(5)),Timestamp.from(Instant.now()),id);}
  public void failed(UUID id,String code){tx.executeWithoutResult(s->jdbc.update("update deposit_applications set status='FAILED',error_code=?,updated_at=? where id=? and status='REQUESTED'",code,Timestamp.from(Instant.now()),id));}
  public void fundedAndActivate(UUID id,Outcome receipt) {

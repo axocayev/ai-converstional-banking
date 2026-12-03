@@ -19,10 +19,16 @@ class OllamaIntegrationTest {
    requests.incrementAndGet();exchange.getResponseHeaders().set("Content-Type","application/json");exchange.sendResponseHeaders(200,response.length);exchange.getResponseBody().write(response);exchange.close();
   });server.start();
   try{
-   var model=new ModelConfiguration().chatModel("http://127.0.0.1:"+server.getAddress().getPort(),0.0,2048,128,5,false);
+   var model=new ModelConfiguration().chatModel("http://127.0.0.1:"+server.getAddress().getPort(),0.0,2048,128,5,false,"qwen3:8b");
    var service=new ConversationService(model,1);service.verifyTools();assertEquals("AZN",service.answer("Use demoCurrency"));assertEquals(4,requests.get());
   }finally{server.stop(0);}
  }
- @Test void rejectsInvalidModelLimits(){assertThrows(IllegalArgumentException.class,()->new ModelConfiguration().chatModel("http://localhost",0,512,1024,1,false));}
+ @Test void rejectsInvalidModelLimits(){assertThrows(IllegalArgumentException.class,()->new ModelConfiguration().chatModel("http://localhost",0,512,1024,1,false,"qwen3:8b"));}
+ @Test void busyCapacityKeepsTheLastProbeResult(){
+  var service=org.mockito.Mockito.mock(ConversationService.class);var health=new ModelHealth(service);
+  var busy=new com.minibank.foundation.ApiProblem(429,"AI_BUSY","Busy");
+  org.mockito.Mockito.doThrow(busy).doNothing().doThrow(busy).doThrow(new com.minibank.foundation.ApiProblem(503,"MODEL_UNAVAILABLE","Down")).when(service).verifyTools();
+  for(String expected:new String[]{"DOWN","UP","UP","DOWN"}){health.verify();assertEquals(expected,health.health().getStatus().getCode());}
+ }
  @Test void healthStaysDownWhenProbeFails(){var service=org.mockito.Mockito.mock(ConversationService.class);org.mockito.Mockito.doThrow(new RuntimeException()).when(service).verifyTools();var health=new ModelHealth(service);health.verify();assertEquals("DOWN",health.health().getStatus().getCode());}
 }

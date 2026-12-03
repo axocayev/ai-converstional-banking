@@ -35,9 +35,16 @@ public class AccountPostingConfiguration {
                 client.post().uri("/internal/v1/account-operations/transfers").headers(h -> {
                     headers(h,"transfer-posting");h.set("Idempotency-Key",work.postingKey());
                     if(customerAccessToken!=null) h.set("X-Customer-Authorization","Bearer "+customerAccessToken);
-                }).body(Map.of("operationId",work.operationId(),"transferId",work.id(),"sourceAccountId",work.sourceAccountId(),
-                        "destinationAccountId",work.destinationAccountId(),"amount",work.amount().toPlainString(),"currency",work.currency(),"description",work.description()))
-                        .retrieve().toBodilessEntity();
+                }).body(body(work)).retrieve().toBodilessEntity();
+            }
+            @Override public void expire(TransferWork work) {
+                client.post().uri("/internal/v1/account-operations/transfers/expire").headers(h -> {
+                    headers(h,"transfer-posting");h.set("Idempotency-Key",work.postingKey());
+                }).body(body(work)).retrieve().toBodilessEntity();
+            }
+            private Map<String,Object> body(TransferWork work) {
+                return Map.of("operationId",work.operationId(),"transferId",work.id(),"sourceAccountId",work.sourceAccountId(),
+                        "destinationAccountId",work.destinationAccountId(),"amount",work.amount().toPlainString(),"currency",work.currency(),"description",work.description());
             }
         };
     }

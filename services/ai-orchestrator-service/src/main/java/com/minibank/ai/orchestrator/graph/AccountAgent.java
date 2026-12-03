@@ -1,12 +1,10 @@
 package com.minibank.ai.orchestrator.graph;
 
 import java.util.*;
-import java.util.regex.*;
 import java.math.RoundingMode;
 import com.minibank.ai.tools.TransactionSums;
 
 import org.springframework.stereotype.Component;
-import dev.langchain4j.model.chat.ChatModel;
 import com.minibank.ai.AccountAnswer;
 import com.minibank.ai.AccountAnswer.*;
 import com.minibank.ai.BankingContracts.*;
@@ -24,16 +22,11 @@ public class AccountAgent implements SpecialistAgent {
     public record Outcome(AccountAnswer answer, Context context) {
     }
 
-    private final AccountToolInvoker invoker;
+    private final Interpreter interpreter;
     private final ObjectMapper json = new ObjectMapper();
 
-    public AccountAgent() {
-        this.invoker = new AccountToolInvoker(null);
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired
-    public AccountAgent(ChatModel model) {
-        this.invoker = new AccountToolInvoker(model);
+    public AccountAgent(Interpreter interpreter) {
+        this.interpreter = interpreter;
     }
 
     public Intent intent() {
@@ -45,23 +38,16 @@ public class AccountAgent implements SpecialistAgent {
     }
 
     public Outcome answer(String message, Context previous, AccountTools tools) {
-        String text = message.toLowerCase(Locale.ROOT);
-        String lang = language(text, previous.language());
+        String lang = previous.language();
         boolean az = lang.equals("az");
-        String query = previous.query();
-        if (AccountHistoryQuery.requested(message) || Pattern.compile("transaction|history|ledger|əməliyyat|emeliyyat|çıxarış|cixaris").matcher(text).find())
-            query = "TRANSACTIONS";
-        else if (Pattern.compile("details|detail|məlumat|melumat").matcher(text).find()) query = "DETAILS";
-        else if (Pattern.compile("balance|balans|qalıq|qaliq").matcher(text).find()) query = "BALANCE";
-        else if (Pattern.compile("show my accounts|list.*accounts|hesablarım|hesablarim|all.*accounts|bütün hesab|butun hesab").matcher(text).find())
-            query = "LIST";
-        if (query.equals("LIST") && !Pattern.compile("show my accounts|list.*accounts|hesablarım|hesablarim|all.*accounts|bütün hesab|butun hesab").matcher(text).find())
-            query = "BALANCE";
-        if (query.equals("TRANSACTIONS") && Pattern.compile("(?iu)\\b(sum|total)\\b").matcher(text).find())
-            query = "SUM";
+        AccountRequest request = AccountRequest.interpret(interpreter, message);
+        if (request.query() == AccountRequest.Query.UNSUPPORTED)
+            return result("INVALID", az ? "Əməliyyatları tarix və ya kateqoriya üzrə seçə bilmirəm. Son əməliyyatları göstərə və ya əməliyyatları cəmləyə bilərəm." : "I can't filter transactions by date or category. I can list your latest transactions or total them.", List.of(), List.of(), false, new Context(previous.accountId(), previous.query(), lang));
+        // A follow-up that only picks an account repeats the last read; after a list, that means its balance.
+        String query = request.query() != AccountRequest.Query.SAME ? request.query().name() : previous.query().equals("LIST") ? "BALANCE" : previous.query();
         Context current = new Context(previous.accountId(), query, lang);
         try {
-            var inventory = invoker.invoke(tools, "getMyAccounts", Map.of());
+            JsonNode inventory = json.valueToTree(tools.getMyAccounts());
             if (!ok(inventory)) return problem(inventory, current, az);
             if (!inventory.path("data").isArray()) return unavailable(current, az);
             List<Balance> accounts = new ArrayList<>();
@@ -71,55 +57,46 @@ public class AccountAgent implements SpecialistAgent {
                 return result("EMPTY", az ? "Cari hesabınız yoxdur." : "You have no current accounts.", List.of(), List.of(), false, new Context(null, query, lang));
             accounts.sort(Comparator.comparing(a -> a.accountId().toString()));
             var summaries = summaries(accounts);
-            boolean newSum = query.equals("SUM") && Pattern.compile("(?iu)\\b(sum|total)\\b").matcher(text).find();
-            boolean relativeAccount = Pattern.compile("(?iu)\\b(other|this|same|selected)\\b|digər|diger|başqa|basqa").matcher(text).find();
-            // A fresh aggregate must not silently inherit a different request's account.
-            UUID selected = select(text, accounts, newSum && !relativeAccount ? null : previous.accountId());
+            // A new total that names no account covers all of them, not the one used before.
+            boolean all = request.query() == AccountRequest.Query.SUM && request.account().isEmpty() && accounts.size() > 1;
+            List<UUID> ids = accounts.stream().map(Balance::accountId).toList();
+            if (request.account().length() == 36 && !ids.contains(uuid(request.account()))) return notFound(current, az);
+            UUID selected = all ? ids.getFirst() : select(request.account(), accounts, previous.accountId());
             if (query.equals("LIST"))
                 return result("OK", summaries.stream().map(a -> line(a, az)).collect(java.util.stream.Collectors.joining("\n")), summaries, List.of(), false, current);
             if (selected == null)
                 return result("SELECTION_REQUIRED", (az ? "Hansı hesab? " : "Which account? ") + summaries.stream().map(a -> a.accountRef() + " (" + a.maskedAccountNumber() + ")").collect(java.util.stream.Collectors.joining(", ")), summaries, List.of(), true, current);
-            // Unknown explicit UUIDs are sent only to the ownership-enforcing account read, never trusted as identity.
-            int index = -1;
-            for (int i = 0; i < accounts.size(); i++) if (accounts.get(i).accountId().equals(selected)) index = i;
-            String ref = index < 0 ? "account" : ref(index);
-            String method = query.equals("TRANSACTIONS") ? "getRecentTransactions" : query.equals("DETAILS") ? "getAccountDetails" : "getAccountBalance";
-            int limit = 5;
-            var numbers = Pattern.compile("(?:last|recent|son)\\s+(\\d+)|(\\d+)\\s*(?:transactions|əməliyyat|emeliyyat)").matcher(text);
-            if (numbers.find()) {
-                String n = numbers.group(1) == null ? numbers.group(2) : numbers.group(1);
-                try {
-                    limit = Integer.parseInt(n);
-                } catch (NumberFormatException e) {
-                    limit = 0;
-                }
-            }
-            if (limit < 1 || limit > 20)
+            if (request.limit() != null && (request.limit() < 1 || request.limit() > 20))
                 return result("INVALID", az ? "Əməliyyat sayı 1–20 olmalıdır." : "Transaction limit must be 1–20.", List.of(), List.of(), false, current);
-            Map<String, Object> args = query.equals("TRANSACTIONS") ? Map.of("accountId", selected.toString(), "limit", limit) : Map.of("accountId", selected.toString());
             if (query.equals("SUM")) {
-                // Include all ledger dates when asking for the latest N, rather than guessing a recent window.
-                method = "sumTransactions";
-                args = Map.of("accountId", selected.toString(), "direction", "BOTH", "period", "TOTAL",
-                        "fromDate", "0001-01-01", "toDate", "9999-12-31", "timeZone", "UTC", "limit", limit);
+                // Zero totals every transaction.
+                int count = request.limit() == null ? 0 : request.limit();
+                List<String> totals = new ArrayList<>();
+                // Any failed account fails the whole answer, so a partial set of totals is never shown.
+                for (UUID target : all ? ids : List.of(selected)) {
+                    // Include all ledger dates when asking for the latest N, rather than guessing a recent window.
+                    JsonNode output = json.valueToTree(tools.sumTransactions(target, "BOTH", "TOTAL", "0001-01-01", "9999-12-31", "UTC", count));
+                    if (!ok(output)) return problem(output, current, az);
+                    int position = ids.indexOf(target);
+                    var sum = json.treeToValue(output.path("data"), TransactionSums.Summary.class);
+                    if (sum == null || !target.equals(sum.accountId()) || sum.totals() == null)
+                        return unavailable(current, az);
+                    totals.add(ref(position) + " (" + summaries.get(position).maskedAccountNumber() + ")");
+                    for (var total : sum.totals()) totals.add(line(total, count == 0, az));
+                }
+                return result("OK", String.join("\n", totals), all ? List.of() : List.of(summaries.get(ids.indexOf(selected))),
+                        List.of(), false, all ? current : new Context(selected, query, lang));
             }
-            var output = invoker.invoke(tools, method, args);
+            int index = ids.indexOf(selected);
+            String ref = ref(index);
+            int limit = request.limit() == null ? 5 : request.limit();
+            JsonNode output = json.valueToTree(switch (query) {
+                case "TRANSACTIONS" -> tools.getRecentTransactions(selected, limit);
+                case "DETAILS" -> tools.getAccountDetails(selected);
+                default -> tools.getAccountBalance(selected);
+            });
             if (!ok(output)) return problem(output, current, az);
-            // Inventory and target read must agree. Never display a resource that is absent from the owned inventory.
-            if (index < 0)
-                return result("NOT_FOUND", az ? "Hesab tapılmadı və ya girişə icazə yoxdur." : "Account not found or access is not allowed.", List.of(), List.of(), false, current);
             var next = new Context(selected, query, lang);
-            if (query.equals("SUM")) {
-                var sum = json.treeToValue(output.path("data"), TransactionSums.Summary.class);
-                if (sum == null || !selected.equals(sum.accountId()) || sum.totals() == null)
-                    return unavailable(current, az);
-                String display = sum.totals().stream().map(t ->
-                        "Last " + t.count() + " transactions: CREDIT " + money(t.credit()) + " " + t.currency() +
-                        "; DEBIT " + money(t.debit()) + " " + t.currency() + "; net " + money(t.net()) + " " + t.currency())
-                        .collect(java.util.stream.Collectors.joining("\n"));
-                return result("OK", ref + " (" + summaries.get(index).maskedAccountNumber() + ")\n" + display,
-                        List.of(summaries.get(index)), List.of(), false, next);
-            }
             if (query.equals("TRANSACTIONS")) {
                 var page = json.treeToValue(output.path("data"), Transactions.class);
                 if (page == null || page.items() == null) return unavailable(current, az);
@@ -150,12 +127,15 @@ public class AccountAgent implements SpecialistAgent {
         return switch (status) {
             case "DENIED" ->
                 result("DENIED", az ? "Hesaba girişə icazə yoxdur." : "Account access denied.", List.of(), List.of(), false, context);
-            case "NOT_FOUND" ->
-                result("NOT_FOUND", az ? "Hesab tapılmadı və ya girişə icazə yoxdur." : "Account not found or access is not allowed.", List.of(), List.of(), false, context);
+            case "NOT_FOUND" -> notFound(context, az);
             case "INVALID" ->
                 result("INVALID", az ? "Sorğu etibarsızdır." : "Invalid account request.", List.of(), List.of(), false, context);
             default -> unavailable(context, az);
         };
+    }
+
+    private static Outcome notFound(Context c, boolean az) {
+        return result("NOT_FOUND", az ? "Hesab tapılmadı və ya girişə icazə yoxdur." : "Account not found or access is not allowed.", List.of(), List.of(), false, c);
     }
 
     private Outcome unavailable(Context c, boolean az) {
@@ -194,39 +174,34 @@ public class AccountAgent implements SpecialistAgent {
         return a.accountRef() + " (" + a.maskedAccountNumber() + "): " + a.balance() + " " + a.currency() + " · " + a.status();
     }
 
-    private static String language(String text, String fallback) {
-        if (Pattern.compile("[əğıöüşç]|hesab|balans|qaliq|emeliyyat|diger|birinci|ikinci").matcher(text).find())
-            return "az";
-        if (Pattern.compile("account|balance|transaction|other|show|last").matcher(text).find()) return "en";
-        return fallback;
+    private static String line(TransactionSums.Total t, boolean every, boolean az) {
+        return az ? (every ? "Bütün əməliyyatlar (" + t.count() + ")" : "Son " + t.count() + " əməliyyat") + ": mədaxil " + money(t.credit()) + " " + t.currency() +
+                "; məxaric " + money(t.debit()) + " " + t.currency() + "; fərq " + money(t.net()) + " " + t.currency()
+                : (every ? "All transactions (" + t.count() + ")" : "Last " + t.count() + " transactions") + ": CREDIT " + money(t.credit()) + " " + t.currency() +
+                "; DEBIT " + money(t.debit()) + " " + t.currency() + "; net " + money(t.net()) + " " + t.currency();
     }
 
-    private static UUID select(String text, List<Balance> accounts, UUID previous) {
-        var uuid = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").matcher(text);
-        if (uuid.find()) return UUID.fromString(uuid.group());
-        if (Pattern.compile("other|digər|diger|başqa|basqa").matcher(text).find()) {
-            var alternatives = accounts.stream().filter(a -> !a.accountId().equals(previous)).toList();
-            return previous != null && alternatives.size() == 1 ? alternatives.getFirst().accountId() : null;
-        }
-        Integer ordinal = null;
-        var numbered = Pattern.compile("(?:account|hesab)(?:\\s+(?:number|no\\.?))?[- #]*(\\d+)|hesab[- ]?(\\d+)|(\\d+)(?:st|nd|rd|th)?[-.]?\\s*(?:account|hesab)").matcher(text);
-        if (numbered.find()) try {
-            ordinal = Integer.parseInt(numbered.group(1) != null ? numbered.group(1) : numbered.group(2) != null ? numbered.group(2) : numbered.group(3));
-        } catch (NumberFormatException e) {
+    private static UUID uuid(String value) {
+        try {
+            return UUID.fromString(value);
+        } catch (IllegalArgumentException invalid) {
             return null;
         }
-        if (text.matches("(?s).*\\b(first|birinci)\\b.*")) ordinal = 1;
-        if (text.matches("(?s).*\\b(second|ikinci)\\b.*")) ordinal = 2;
-        if (ordinal != null)
-            return ordinal >= 1 && ordinal <= accounts.size() ? accounts.get(ordinal - 1).accountId() : null;
-        var suffix = Pattern.compile("(?:ending|sonu|\\*{4})\\s*(?:in\\s*)?([a-z0-9]{4})(?![a-z0-9])").matcher(text);
-        if (suffix.find()) {
-            String last = suffix.group(1);
-            var matching = accounts.stream().filter(a -> a.maskedAccountNumber() != null && a.maskedAccountNumber().toLowerCase(Locale.ROOT).endsWith(last)).toList();
-            return matching.size() == 1 ? matching.getFirst().accountId() : null;
+    }
+
+    /** Matches the reference against owned accounts only; an unclear reference selects nothing. */
+    private static UUID select(String reference, List<Balance> accounts, UUID previous) {
+        var remembered = accounts.stream().map(Balance::accountId).filter(id -> id.equals(previous)).findFirst().orElse(null);
+        if (reference.isEmpty() || reference.equals("CURRENT"))
+            return accounts.size() == 1 ? accounts.getFirst().accountId() : remembered;
+        var matches = new ArrayList<UUID>();
+        for (int i = 0; i < accounts.size(); i++) {
+            var account = accounts.get(i);
+            String mask = Objects.toString(account.maskedAccountNumber(), "");
+            if (reference.equals("OTHER") ? remembered != null && !account.accountId().equals(previous)
+                    : reference.equals(ref(i)) || account.accountId().equals(uuid(reference)) || reference.length() == 4 && mask.endsWith(reference))
+                matches.add(account.accountId());
         }
-        if (Pattern.compile("(?iu)\\b(?:account|hesab)\\s+(?:number|no\\.?|#)|\\b(?:third|fourth|fifth)\\s+account").matcher(text).find()) return null;
-        if (accounts.size() == 1) return accounts.getFirst().accountId();
-        return accounts.stream().anyMatch(a -> a.accountId().equals(previous)) ? previous : null;
+        return matches.size() == 1 ? matches.getFirst() : null;
     }
 }

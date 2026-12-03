@@ -50,7 +50,7 @@ Transfer-service treats disconnects, timeouts, unexpected 4xx/5xx and missing re
 
 A database lease (60 seconds) fences concurrent workers; stale responses cannot finalize a newer lease. Reconciliation queries outcomes and retries exact AUTHORIZED operations. Stable operation IDs make retries safe even if a slow earlier call outlives its lease. COMPLETED and its unique completion event commit together; a local outbox failure leaves PENDING and can recover from the confirmed account receipt.
 
-If a crash happened before account-service persisted authorization, the background worker cannot manufacture customer authority. The transfer remains PENDING with `AUTHORIZATION_REQUIRED`; the customer must sign in and repeat the exact POST with the same key. This also covers a token expiring before initial authorization. GET never initiates or authorizes a debit. No accepted authorization or terminal receipt is automatically discarded.
+If a crash happened before account-service persisted authorization, the background worker cannot manufacture customer authority. The transfer remains PENDING with `AUTHORIZATION_REQUIRED`; the customer must sign in and repeat the exact POST with the same key. After `TRANSFER_AUTHORIZATION_TTL` the worker asks account-service to refuse the operation (`POST /internal/v1/account-operations/transfers/expire`). That durable REJECTED receipt (`AUTHORIZATION_EXPIRED`) marks the transfer FAILED and blocks any late authorization; an authorization or posting that already exists wins instead. This also covers a token expiring before initial authorization. GET never initiates or authorizes a debit. No accepted authorization or terminal receipt is automatically discarded.
 
 ## Completion events and configuration
 
@@ -61,6 +61,7 @@ TransferCompleted schema version 1 contains event/time, transfer/operation/custo
 | `TRANSFER_EVENTS_ENABLED` | `true`; false retains the outbox and disables publishing/Rabbit health |
 | `TRANSFER_RECONCILIATION_ENABLED` | `true`; independent of RabbitMQ |
 | `TRANSFER_RECONCILE_DELAY_MS` | `5000` |
+| `TRANSFER_AUTHORIZATION_TTL` | `15m`; how long an unauthorized transfer may stay PENDING |
 | `TRANSFER_OUTBOX_DELAY_MS` | `2000` |
 
 HTTP connect/read timeouts are 3/20 seconds. Reconciliation backs off up to 160 seconds; failed event delivery backs off up to 256 seconds. Secrets continue to use existing environment-backed service credentials. When events are disabled no Rabbit credentials are required by transfer-service; other Compose services still use the broker. Logs contain transfer/event IDs and exception types, not tokens.

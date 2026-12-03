@@ -15,7 +15,7 @@ public class DocumentEmbeddings {
     public String modelId(){return modelId;}
     public Index index(List<Chunk> chunks){
         var vectors=new ArrayList<float[]>();int dimension=0;
-        for(var chunk:chunks){float[] vector=embed("search_document: "+chunk.text());if(dimension!=0&&dimension!=vector.length)throw unavailable();dimension=vector.length;vectors.add(vector);}
+        for(var chunk:chunks){float[] vector=embed("search_document: "+(chunk.section().isBlank()||chunk.text().contains(chunk.section())?"":chunk.section()+"\n")+chunk.text());if(dimension!=0&&dimension!=vector.length)throw unavailable();dimension=vector.length;vectors.add(vector);}
         return new Index(modelId,dimension,List.copyOf(vectors));
     }
     public float[] query(String text){return embed("search_query: "+text);}

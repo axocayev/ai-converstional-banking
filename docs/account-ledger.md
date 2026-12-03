@@ -18,6 +18,7 @@ See the [OpenAPI specification](openapi/account-service.openapi.json) and [examp
 | `GET /api/v1/accounts/{id}/transactions?page=0&size=20` | Owned history, newest booking first; size 1–100 |
 | `GET /internal/v1/accounts/{id}/ownership` | Card/transfer service token plus delegated customer proof; 204 when owned |
 | `POST /internal/v1/account-operations/transfers` | transfer-service; `internal:accounts:transfers:post` |
+| `POST /internal/v1/account-operations/transfers/expire` | transfer-service; `internal:accounts:transfers:post` |
 | `POST /internal/v1/account-operations/loan-disbursements` | loan-service; `internal:accounts:loans:disburse` |
 | `POST /internal/v1/account-operations/deposit-fundings` | deposit-service; `internal:accounts:deposits:fund` |
 | `GET /internal/v1/account-operations/{id}` | Original service caller only; `internal:accounts:operations:read` |

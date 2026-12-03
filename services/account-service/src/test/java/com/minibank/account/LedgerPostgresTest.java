@@ -251,6 +251,26 @@ class LedgerPostgresTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("POSTED"));
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class,() -> jdbc.update("update transfer_posting_intents set amount=11 where operation_id=?",r.operationId()));
     }
+    org.springframework.test.web.servlet.ResultActions expire(TransferPostingRequest r,String key) throws Exception {
+        return mvc.perform(post("/internal/v1/account-operations/transfers/expire").header("Authorization",service("transfer-service","internal:accounts:transfers:post"))
+                .header("Idempotency-Key",key).contentType("application/json").content(mapper.writeValueAsString(r)));
+    }
+    @Test void expiredAuthorizationIsTerminalAndNeverOverridesAPosting() throws Exception {
+        var a=account("alice","100.00");var b=account("bob","0.00");var r=transfer(a,b,"10.00");
+        for(int i=0;i<2;i++) expire(r,"expired").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REJECTED")).andExpect(jsonPath("$.errorCode").value("AUTHORIZATION_EXPIRED"));
+        postTransfer(r,"expired","alice").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AUTHORIZATION_EXPIRED"));
+        assertEquals(new BigDecimal("100.00"),balance(a.getId()));
+        var posted=transfer(a,b,"5.00");postTransfer(posted,"posted","alice").andExpect(status().isOk());
+        expire(posted,"posted").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("POSTED"));
+        assertEquals(new BigDecimal("95.00"),balance(a.getId()));reconciles();
+    }
+    @Test void expiryRacingCustomerAuthorizationHasOneOutcome() throws Exception {
+        var a=account("alice","100.00");var b=account("bob","0.00");var r=transfer(a,b,"10.00");
+        parallel(6,i->(i%2==0?postTransfer(r,"expiry-race","alice"):expire(r,"expiry-race")).andReturn().getResponse().getStatus());
+        String outcome=jdbc.queryForObject("select status from transfer_posting_intents where operation_id=?",String.class,r.operationId());
+        assertTrue(Set.of("POSTED","REJECTED").contains(outcome),outcome);
+        assertEquals(new BigDecimal(outcome.equals("POSTED")?"90.00":"100.00"),balance(a.getId()));reconciles();
+    }
     @Test void insufficientFundsReceiptCannotLaterTurnIntoAnUnexpectedDebit() throws Exception {
         var a=account("alice","1.00");var b=account("bob","0.00");var r=transfer(a,b,"2.00");
         postTransfer(r,"terminal-reject","alice").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_FUNDS"));

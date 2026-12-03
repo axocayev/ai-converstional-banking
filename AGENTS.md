@@ -1,36 +1,53 @@
 # Repository Guidelines
 
-## Project Structure & Module Organization
+MiniBank is an Internet Banking demo with an AI assistant. It runs locally on synthetic data only. Read [docs/agent-instructions.md](docs/agent-instructions.md) before changing code: it holds the full architecture, security and banking rules. For conversational banking or transfer approval, also read [skills/minibank-agents/SKILL.md](skills/minibank-agents/SKILL.md).
 
-This repository is currently an empty project directory. No application code, tests, assets, or dependency manifests are present. As implementation begins, group source code by feature or service and document the chosen layout in `README.md`.
+## Project Structure
 
-Suggested directories, where applicable:
+- `apps/api-gateway`: Spring Cloud Gateway (WebFlux), the entry point for browser API traffic.
+- `services/{customer,account,card,transfer,loan,deposit}-service`: banking services, each owning its own schema.
+- `services/ai-orchestrator-service`: chat, agent routing and transfer approval.
+- `services/ai-knowledge-service`: bank document ingestion and retrieval.
+- `libs/`: shared security, HTTP and AI code. No domain entities.
+- `frontend/internet-banking`: React, TypeScript and Ant Design.
+- `infra/docker`, `scripts`, `docs`: images and realm setup, local tooling, documentation.
 
-- `src/`: application source code.
-- `tests/`: automated tests mirroring source modules.
-- `docs/`: architecture notes and setup instructions.
-- `scripts/`: repeatable development and maintenance commands.
+## Build, Test and Run
 
-Create directories when they are needed; avoid empty scaffolding.
+Backend needs JDK 21; frontend needs Node 22.12+.
 
-## Build, Test, and Development Commands
+```sh
+./gradlew build            # Compile and run unit tests
+docker build -f infra/docker/postgres-vector.Dockerfile -t minibank-postgres-vector:17.6-0.8.2 .
+./gradlew postgresTest     # Integration tests; needs Docker and the image above
 
-No build, test, or local development commands are configured yet. When introducing a language or framework, include its dependency manifest and document exact installation, run, build, and test commands in `README.md`. Prefer repository-managed scripts over undocumented local commands. Commit lockfiles when supported by the selected package manager.
+cd frontend/internet-banking
+npm ci
+npm run lint && npm run typecheck && npm test && npm run build
+```
 
-## Coding Style & Naming Conventions
+See [README.md](README.md) to start and seed the full stack.
 
-No formatter, linter, or language-specific style is established. Configure standard tooling for the chosen stack when adding the first implementation. Use consistent indentation within each language and avoid unrelated formatting changes. Choose descriptive names for modules, functions, and variables; keep filenames consistent with the language's conventions.
+## Coding Style
 
-## Testing Guidelines
+Follow the surrounding code and avoid unrelated reformatting. Use `BigDecimal` for money, never `float` or `double`. Add new Liquibase changesets; never edit existing ones.
 
-No testing framework or coverage threshold is configured. Add tests alongside new behavior and regression tests for bug fixes. Use descriptive test names that state the scenario and expected outcome. Keep tests deterministic and independent of live banking services or real customer data. Document the test command before requesting review.
+## Banking Rules
 
-## Commit & Pull Request Guidelines
+- Only account-service changes current-account balances.
+- Retry a financial operation with its original idempotency key and operation ID.
+- A timeout is not a failure. Keep the operation pending until account-service returns a durable outcome.
+- The AI may prepare a transfer, but only the customer's explicit confirmation can execute it.
+- Derive customer identity from the validated token, never from request data.
 
-There is no Git history available to establish existing commit conventions. Use concise, imperative subjects such as `Add account balance model`, and keep commits focused on one change.
+## Testing
 
-Pull requests should explain the purpose, summarize behavior changes, and record validation performed. Link relevant issues and include screenshots for visible interface changes. Explicitly identify checks that could not be run.
+Add a regression test with every bug fix. Use PostgreSQL tests for locking, constraints and money movement; H2 alone is not enough. Report any check you could not run.
 
-## Security & Configuration
+## Commits and Pull Requests
 
-Never commit credentials, private keys, or customer financial data. Use synthetic fixtures and environment variables for configuration. If configuration files are introduced, provide a sanitized example and exclude local secrets from version control.
+Use concise, imperative subjects and keep each commit to one change. Pull requests explain the purpose, behavior changes and tests run, with screenshots for UI changes.
+
+## Security
+
+Never commit credentials, keys or real customer data. Create a private `.env` with `python3 scripts/init-env.py`; `.env` and `env_copy` are ignored by git.

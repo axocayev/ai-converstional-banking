@@ -3,6 +3,7 @@
 **/node_modules/
 **/dist/
 .env
+env_copy
 .idea/
 *.log
 *.tsbuildinfo

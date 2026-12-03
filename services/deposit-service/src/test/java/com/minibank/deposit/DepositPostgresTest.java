@@ -40,6 +40,12 @@ class DepositPostgresTest {
   var rejected=create("rejected");when(accountClient.outcome(rejected.operationId())).thenReturn(Optional.of(new Outcome(rejected.operationId(),rejected.id(),"REJECTED",409,"INSUFFICIENT_FUNDS","Insufficient funds",null,null)));
   assertEquals("FAILED",funding.advance(rejected.id(),null).status());assertEquals(0,jdbc.queryForObject("select count(*) from deposit_accounts",Integer.class));
  }
+ @Test void activatedDepositsNeverCrowdOutPendingReconciliation(){
+  for(int i=0;i<20;i++){var done=create("done-"+i);when(accountClient.outcome(done.operationId())).thenReturn(Optional.of(posted(done)));assertNotNull(funding.advance(done.id(),null).depositAccountId());}
+  var waiting=create("waiting");assertEquals(List.of(waiting.id()),store.pending());
+  var halfway=create("funded-not-activated");jdbc.update("update deposit_applications set status='FUNDED',liability_id=?,funded_at=CURRENT_TIMESTAMP where id=?",UUID.randomUUID(),halfway.id());
+  assertEquals(Set.of(waiting.id(),halfway.id()),Set.copyOf(store.pending()));
+ }
  @Test void forgedReceiptCannotActivate(){var a=create("forged");var receipt=posted(a);var wrong=new Outcome(receipt.operationId(),receipt.applicationId(),receipt.status(),null,null,null,receipt.operation(),
   new Liability(receipt.liabilityCredit().liabilityId(),a.id(),UUID.randomUUID(),a.sourceAccountId(),a.operationId(),"CREDIT",a.amount(),"AZN",receipt.liabilityCredit().bookingTime()));
   when(accountClient.outcome(a.operationId())).thenReturn(Optional.of(wrong));assertEquals("REQUESTED",funding.advance(a.id(),null).status());assertEquals(0,jdbc.queryForObject("select count(*) from deposit_accounts",Integer.class));

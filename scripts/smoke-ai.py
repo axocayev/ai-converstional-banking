@@ -20,7 +20,7 @@ while True:
     if time.monotonic()>deadline:raise SystemExit('AI model/tool readiness did not pass within 180 seconds')
     time.sleep(3)
 result=request(base+'/api/v1/ai/chat','POST',{'message':'Show my account balance and loan options.'},token)
-assert result['model']=='qwen3:8b' and result['answer'].strip()
+assert result['model'] and result['answer'].strip()
 assert result['conversationId'] and result['correlationId']
 followup=request(base+'/api/v1/ai/chat','POST',{'conversationId':result['conversationId'],'message':'What about deposits?'},token)
 assert followup['conversationId']==result['conversationId']

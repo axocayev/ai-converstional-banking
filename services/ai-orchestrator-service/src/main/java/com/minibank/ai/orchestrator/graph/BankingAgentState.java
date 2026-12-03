@@ -52,6 +52,15 @@ public final class BankingAgentState extends AgentState {
         return this.<AccountAgent.Context>value("accountContext").orElse(AccountAgent.Context.empty());
     }
 
+    /** Language of the conversation, as read by the router. */
+    public String language() {
+        return "az".equals(accountContext().language()) ? "az" : "en";
+    }
+
+    public boolean azerbaijani() {
+        return language().equals("az");
+    }
+
     public com.minibank.ai.AccountAnswer accountAnswer() {
         return this.<com.minibank.ai.AccountAnswer>value("accountAnswer").orElse(null);
     }
@@ -62,6 +71,11 @@ public final class BankingAgentState extends AgentState {
 
     public String conversationSummary() {
         return this.<String>value("conversationSummary").orElse("");
+    }
+
+    /** Earlier customer messages from this conversation; untrusted context for classification only. */
+    public String recentMessages() {
+        return this.<String>value("recentMessages").orElse("");
     }
 
     public String traceId() {

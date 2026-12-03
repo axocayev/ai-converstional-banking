@@ -11,7 +11,7 @@ import static org.bsc.langgraph4j.action.AsyncEdgeAction.edge_async;
 
 @Component
 public class GraphFactory {
-    private static final Set<String> PROTECTED = Set.of("sessionId", "authenticatedSubject", "customerId", "userMessage", "traceId", "pendingActionId", "approvalState");
+    private static final Set<String> PROTECTED = Set.of("sessionId", "authenticatedSubject", "customerId", "userMessage", "recentMessages", "traceId", "pendingActionId", "approvalState");
     private final SupervisorAgent supervisor;
     private final AgentNode agents;
     private final ToolRetrieverNode tools;
@@ -41,6 +41,10 @@ public class GraphFactory {
     }
 
     public BankingAgentState run(BankingAgentState.Identity identity, String message, String summary, String trace, com.minibank.ai.tools.BankingToolsFactory.ReadOnlyTools boundTools, AccountAgent.Context accountContext, TransferAgent.Context transferContext, Function<BankingAgentState, Map<String, Object>> transferPreparation, Function<BankingAgentState, Map<String,Object>> knowledgeRetrieval) {
+        return run(identity,message,summary,trace,boundTools,accountContext,transferContext,transferPreparation,knowledgeRetrieval,null,"");
+    }
+
+    public BankingAgentState run(BankingAgentState.Identity identity, String message, String summary, String trace, com.minibank.ai.tools.BankingToolsFactory.ReadOnlyTools boundTools, AccountAgent.Context accountContext, TransferAgent.Context transferContext, Function<BankingAgentState, Map<String, Object>> transferPreparation, Function<BankingAgentState, Map<String,Object>> knowledgeRetrieval, Function<BankingAgentState, Map<String,Object>> memory, String recentMessages) {
         try {
             var graph = new StateGraph<BankingAgentState>(data -> new BankingAgentState(data, identity));
             graph.addNode("supervisor", node_async(s -> guarded("supervisor", s, supervisor::apply)));
@@ -50,7 +54,7 @@ public class GraphFactory {
                 routes.put(name, name);
                 graph.addNode(name, node_async(s -> guarded(name, s, agents::apply))).addEdge(name, "tool_retriever");
             }
-            graph.addNode("tool_retriever", node_async(s -> guarded("tool_retriever", s, state -> state.selectedAgent() == Intent.KNOWLEDGE && knowledgeRetrieval != null ? knowledgeRetrieval.apply(state) : state.selectedAgent() == Intent.TRANSFER && !TransferHistoryQuery.requested(state.userMessage()) && transferPreparation != null ? transferPreparation.apply(state) : boundTools == null ? tools.apply(state) : tools.apply(state, boundTools))));
+            graph.addNode("tool_retriever", node_async(s -> guarded("tool_retriever", s, state -> state.selectedAgent() == Intent.MEMORY && memory != null ? memory.apply(state) : state.selectedAgent() == Intent.KNOWLEDGE && knowledgeRetrieval != null ? knowledgeRetrieval.apply(state) : state.selectedAgent() == Intent.TRANSFER && transferPreparation != null ? transferPreparation.apply(state) : boundTools == null ? tools.apply(state) : tools.apply(state, boundTools))));
             graph.addNode("response", node_async(s -> guarded("response", s, response::apply)));
             graph.addEdge(StateGraph.START, "supervisor");
             graph.addConditionalEdges("supervisor", edge_async(s -> s.selectedAgent().name()), routes);
@@ -59,6 +63,7 @@ public class GraphFactory {
             var initial = new HashMap<>(BankingAgentState.initial(identity, message, summary, trace));
             initial.put("accountContext", accountContext);
             initial.put("transferContext", transferContext);
+            initial.put("recentMessages", recentMessages);
             return graph.compile(CompileConfig.builder().recursionLimit(16).build()).invoke(initial).orElseThrow();
         } catch (RuntimeException e) {
             throw e;

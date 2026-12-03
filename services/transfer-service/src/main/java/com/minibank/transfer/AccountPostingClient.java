@@ -12,4 +12,6 @@ public interface AccountPostingClient {
     record Outcome(UUID operationId,UUID transferId,String status,Integer errorStatus,String errorCode,String errorMessage,Operation operation) {}
     Optional<Outcome> outcome(UUID operationId);
     void post(TransferWork work,String customerAccessToken);
+    /** Asks the ledger to refuse this operation permanently unless it was already authorized. */
+    void expire(TransferWork work);
 }

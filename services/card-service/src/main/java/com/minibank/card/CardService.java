@@ -8,7 +8,9 @@ import org.springframework.data.domain.*;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class CardService {
     private final CardProductRepository products;
@@ -20,10 +22,11 @@ public class CardService {
     private final CardAccountClient accounts;
     private final CardAudit audit;
     private final CardOutbox outbox;
+    private final TransactionTemplate transactions;
     public CardService(CardProductRepository products,CardOrderRepository orders,CardRepository cards,CustomerAccess customers,
-            CustomerIdentityResolver identities,AccountOwnershipClient ownership,CardAccountClient accounts,CardAudit audit,CardOutbox outbox) {
+            CustomerIdentityResolver identities,AccountOwnershipClient ownership,CardAccountClient accounts,CardAudit audit,CardOutbox outbox,PlatformTransactionManager manager) {
         this.products=products; this.orders=orders; this.cards=cards; this.customers=customers; this.identities=identities;
-        this.ownership=ownership; this.accounts=accounts; this.audit=audit; this.outbox=outbox;
+        this.ownership=ownership; this.accounts=accounts; this.audit=audit; this.outbox=outbox; this.transactions=new TransactionTemplate(manager);
     }
     public List<CardProductResponse> products(Jwt user) { customers.requireCustomer(user); return products.findByActiveTrueOrderByAnnualFeeAsc().stream().map(CardProductResponse::from).toList(); }
     private UUID owner(Jwt user) { UUID customer=customers.requireCustomer(user); orders.bindLegacy(user.getSubject(),customer); return customer; }
@@ -34,24 +37,38 @@ public class CardService {
     }
     public List<CardResponse> cards(Jwt user) { return cards.findTop100ByOwnerSubjectAndCustomerIdOrderByCreatedAtDesc(user.getSubject(),owner(user)).stream().map(CardResponse::from).toList(); }
     public CardResponse card(UUID id,Jwt user) { return CardResponse.from(cards.findByIdAndOwnerSubjectAndCustomerId(id,user.getSubject(),owner(user)).orElseThrow(CardProblem::missing)); }
-    @Transactional
     public CardOrderResponse create(CreateCardOrderRequest request,String key,Jwt user) {
         if(key==null || !key.matches("[A-Za-z0-9._:-]{1,128}") || key.startsWith("legacy:")) throw new CardProblem(400,"INVALID_IDEMPOTENCY_KEY","A non-reserved Idempotency-Key of 1–128 ASCII letters, digits, dot, underscore, colon or hyphen is required");
         UUID customer=owner(user);
-        // Product locking serializes same-payload replays before the unique customer/key constraint is reached.
-        var product=products.lockById(request.productId()).orElseThrow(() -> new CardProblem(404,"CARD_PRODUCT_NOT_FOUND","Card product not found"));
-        var existing=orders.findByOwnerSubjectAndIdempotencyKey(user.getSubject(),key);
-        if(existing.isPresent()) {
-            var original=existing.get();
-            if(!original.getAccountId().equals(request.accountId()) || !original.getProductId().equals(request.productId()) || !customer.equals(original.getCustomerId())) throw CardProblem.conflict();
-            return CardOrderResponse.from(original);
-        }
+        var product=products.findById(request.productId()).orElseThrow(CardService::productMissing);
+        var replay=replay(request,key,user,customer);
+        if(replay.isPresent()) return replay.get();
         requireAvailable(product);
+        // Remote checks finish before any database lock is taken.
         ownership.requireOwned(request.accountId());
         requireAccount(request.accountId(),customer,product.getCurrency());
-        var order=orders.saveAndFlush(new CardOrder(request,user.getSubject(),customer,key));
-        audit.record(order.getId(),null,"REQUESTED",user.getSubject(),null); outbox.ordered(order);
-        return CardOrderResponse.from(order);
+        return transactions.execute(status -> {
+            // Product locking serializes same-payload replays before the unique customer/key constraint is reached.
+            var locked=products.lockById(request.productId()).orElseThrow(CardService::productMissing);
+            var winner=replay(request,key,user,customer);
+            if(winner.isPresent()) return winner.get();
+            requireAvailable(locked);
+            var order=orders.saveAndFlush(new CardOrder(request,user.getSubject(),customer,key));
+            audit.record(order.getId(),null,"REQUESTED",user.getSubject(),null); outbox.ordered(order);
+            return CardOrderResponse.from(order);
+        });
+    }
+    private static CardProblem productMissing() { return new CardProblem(404,"CARD_PRODUCT_NOT_FOUND","Card product not found"); }
+    private Optional<CardOrderResponse> replay(CreateCardOrderRequest request,String key,Jwt user,UUID customer) {
+        return orders.findByOwnerSubjectAndIdempotencyKey(user.getSubject(),key).map(original -> {
+            if(!original.getAccountId().equals(request.accountId()) || !original.getProductId().equals(request.productId()) || !customer.equals(original.getCustomerId())) throw CardProblem.conflict();
+            return CardOrderResponse.from(original);
+        });
+    }
+    /** Legacy orders have no canonical customer until first use; staff scope can only be checked once it is bound. */
+    private void requireScope(CardOrder order,Jwt operator) {
+        if(order.getCustomerId()==null) order.bind(identities.resolve(order.getOwnerSubject()));
+        StaffScope.require(operator,order.getCustomerId());
     }
     @PreAuthorize("(hasRole('BANK_OPERATOR') or hasRole('ADMIN')) and hasAuthority('PERM_applications:review') and hasAuthority('SCOPE_applications:review')")
     public Page<CardOrderResponse> review(int page,int size,Jwt jwt) {
@@ -64,7 +81,7 @@ public class CardService {
     @Transactional
     @PreAuthorize("(hasRole('BANK_OPERATOR') or hasRole('ADMIN')) and hasAuthority('PERM_applications:review') and hasAuthority('SCOPE_applications:review') and hasAuthority('PERM_cards:approve') and hasAuthority('SCOPE_cards:approve')")
     public CardOrderResponse approve(UUID id,Jwt operator) {
-        var order=orders.lockById(id).orElseThrow(CardProblem::orderMissing);StaffScope.require(operator,order.getCustomerId());
+        var order=orders.lockById(id).orElseThrow(CardProblem::orderMissing);requireScope(order,operator);
         if(order.getStatus()==CardOrderStatus.ISSUED) return CardOrderResponse.from(order);
         if(order.getStatus()!=CardOrderStatus.REQUESTED) throw new CardProblem(409,"CARD_ORDER_STATE_CONFLICT","Only requested orders may be approved");
         UUID customer=identities.resolve(order.getOwnerSubject());
@@ -84,7 +101,7 @@ public class CardService {
     @Transactional
     @PreAuthorize("(hasRole('BANK_OPERATOR') or hasRole('ADMIN')) and hasAuthority('PERM_applications:review') and hasAuthority('SCOPE_applications:review') and hasAuthority('PERM_cards:approve') and hasAuthority('SCOPE_cards:approve')")
     public CardOrderResponse reject(UUID id,String reason,Jwt operator) {
-        var order=orders.lockById(id).orElseThrow(CardProblem::orderMissing);StaffScope.require(operator,order.getCustomerId());
+        var order=orders.lockById(id).orElseThrow(CardProblem::orderMissing);requireScope(order,operator);
         if(order.getStatus()==CardOrderStatus.REJECTED && Objects.equals(order.getRejectionReason(),reason.strip())) return CardOrderResponse.from(order);
         order.reject(operator.getSubject(),reason); orders.flush(); audit.record(id,null,"REJECTED",operator.getSubject(),reason.strip());
         return CardOrderResponse.from(order);

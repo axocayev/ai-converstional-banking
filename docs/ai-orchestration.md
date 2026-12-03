@@ -11,12 +11,13 @@ flowchart TD
     START --> supervisor
     supervisor -->|ACCOUNT| account[AccountAgent]
     supervisor -->|TRANSFER| transfer[TransferAgent]
+    supervisor -->|TRANSFER_HISTORY| history[TransferHistoryAgent]
     supervisor -->|LOAN| loan[LoanAgent]
     supervisor -->|DEPOSIT| deposit[DepositAgent]
     supervisor -->|KNOWLEDGE| knowledge[KnowledgeAgent]
     supervisor -->|CLARIFICATION| clarification[ClarificationAgent]
     supervisor -->|UNSUPPORTED| unsupported[UnsupportedAgent]
-    account & transfer & loan & deposit & knowledge & clarification & unsupported --> tool[tool_retriever]
+    account & transfer & history & loan & deposit & knowledge & clarification & unsupported --> tool[tool_retriever]
     tool -->|next topic, at most 3| supervisor
     tool -->|done or failure| response
     response --> END
@@ -28,11 +29,15 @@ flowchart TD
 
 The request provides only a message and optional conversationId. The validated JWT subject is authoritative. The orchestrator resolves canonical customerId through the existing customer-service `/api/v1/me` contract, forwarding the bearer token only to that trusted HTTP endpoint and verifying its returned subject. Identity is never inferred by a model or accepted from message text, classifier output or tool results.
 
-State construction pins an immutable identity record. Node patches cannot update session, subject, customer, input message, trace or approval fields. Tools return typed results rather than arbitrary identity-bearing state. The model sees only the user message and the server's bounded topic summary, with no authentication headers, subject, customer ID or credentials. Classifier JSON with extra fields is rejected. Graph logs contain trace, node, intent and outcome; state stringification redacts message/identity.
+State construction pins an immutable identity record. Node patches cannot update session, subject, customer, input message, trace or approval fields. Tools return typed results rather than arbitrary identity-bearing state. The model sees only the user message, the server's bounded topic summary and, when [short-term memory](ai-memory.md) is on, up to four earlier redacted customer messages, with no authentication headers, subject, customer ID or credentials. Classifier JSON with extra fields is rejected. Graph logs contain trace, node, intent and outcome; state stringification redacts message/identity.
 
 ## Routing and bounds
 
-IntentRouter validates an exact JSON object such as `{"intents":["ACCOUNT","LOAN"]}`. Values must be recognized, distinct, and limited to three. CLARIFICATION/UNSUPPORTED must stand alone. Malformed output immediately falls back to deterministic keyword rules; provider exceptions retry only up to AI_ROUTING_ATTEMPTS (default 1, maximum 2), then fall back. Broad fallback requests with more than three topics ask for clarification.
+IntentRouter asks the model for an exact JSON object such as `{"intents":["ACCOUNT","LOAN"],"language":"en"}`. Values must be recognized, distinct, and limited to three. CLARIFICATION/UNSUPPORTED must stand alone. There are no keyword rules: if the model is unavailable or its output is invalid after AI_ROUTING_ATTEMPTS (default 1, maximum 2), the request fails and no banking action is performed. The detected language is saved with the conversation, so a reply without words keeps it.
+
+A customer who wants a new loan or deposit sees the current products and where to apply. The assistant never submits an application.
+
+All agents read messages through `Interpreter`, at temperature 0, and validate the result. Account UUIDs and account numbers are replaced with `ID1`, `ID2` before the model sees a message about accounts or transfers.
 
 Supervisor classifies once per turn, then selects each topic in order. Every specialist is an injected Spring component; AgentNode bounds attempts with AI_AGENT_ATTEMPTS (default 1, maximum 2). ToolRetrieverNode currently records NOT_CONFIGURED and returns no fabricated sources. Failures terminate composite handoffs and produce a sanitized response with the trace reference. Graph node guards cap work at 12 steps; LangGraph4j CompileConfig recursionLimit is independently set to 16. Model timeout and token limits apply per provider call; the shared concurrency permit spans the entire graph. Size the Gateway timeout to cover the configured routing attempts plus identity and database work.
 

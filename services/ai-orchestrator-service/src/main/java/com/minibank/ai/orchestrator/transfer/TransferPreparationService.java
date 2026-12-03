@@ -23,7 +23,7 @@ public class TransferPreparationService {
             if(!AccessPolicy.permit(user,"CUSTOMER","transfers:create"))return result(state,state.transferContext(),"Transfer access denied.",null,"DENIED");
             var context=new CustomerContextResolver(api).resolve(user,trace);
             if(!user.getSubject().equals(state.identity().authenticatedSubject())||!context.customerId().equals(state.identity().customerId()))throw new SecurityException("Transfer context mismatch");
-            var extraction=extractor.extract(state.userMessage(),state.transferContext());
+            var extraction=extractor.extract(state.userMessage(),state.transferContext(),state.language());
             try{return prepareConversation(state,new PreparationTools(state.identity().sessionId(),user.getSubject(),context),extraction);}
             catch(ApiProblem problem){return result(state,extraction.context(),problem.getMessage(),null,"INVALID");}
             catch(BankingCallException problem){
