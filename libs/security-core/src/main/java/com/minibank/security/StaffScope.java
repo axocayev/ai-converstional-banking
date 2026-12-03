@@ -20,7 +20,7 @@ public final class StaffScope {
         return Set.copyOf(ids);
     }
     public static boolean allowed(Jwt jwt,UUID customer) {
-        return AccessPolicy.permit(jwt,"ADMIN","customers:read") || assigned(jwt).contains(customer);
+        return AccessPolicy.permit(jwt,"ADMIN","customers:read") || (customer!=null && assigned(jwt).contains(customer));
     }
     public static void require(Jwt jwt,UUID customer) {
         if (!allowed(jwt,customer)) throw new AccessDeniedException("Customer outside assigned scope");
