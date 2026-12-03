@@ -35,7 +35,7 @@ public final class AccessPolicy {
             return get && internal(jwt, "customer-service", "internal:customers:resolve",
                     Set.of("account-service", "card-service", "transfer-service", "loan-service", "deposit-service"));
         }
-        if (internalAllowed && path.equals("/internal/v1/account-operations/transfers"))
+        if (internalAllowed && (path.equals("/internal/v1/account-operations/transfers") || path.equals("/internal/v1/account-operations/transfers/expire")))
             return post && internal(jwt,"account-service","internal:accounts:transfers:post",Set.of("transfer-service"));
         if (internalAllowed && path.equals("/internal/v1/account-operations/loan-disbursements"))
             return post && internal(jwt,"account-service","internal:accounts:loans:disburse",Set.of("loan-service"));

@@ -770,6 +770,121 @@
         }
       }
     },
+    "/internal/v1/account-operations/transfers/expire": {
+      "post": {
+        "summary": "Refuse a transfer that was never authorized",
+        "description": "transfer-service only; SERVICE + internal:accounts:transfers:post + account-service audience. Records a durable REJECTED receipt (AUTHORIZATION_EXPIRED) when no authorization exists. An existing authorization or posting is returned unchanged.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            "description": "Reuse with the same operation ID and payload on retries; dev-funding: and migration-opening: prefixes are reserved."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferPosting"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Durable transfer receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferPostingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or submitted ownership field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid primary or delegated token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient role, permission, scope, or caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Missing or foreign record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Inactive account, insufficient funds, overflow, or idempotency/reference conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unsupported currency",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable or retryable lock contention",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/internal/v1/account-operations/loan-disbursements": {
       "post": {
         "summary": "Post loan-disbursements",

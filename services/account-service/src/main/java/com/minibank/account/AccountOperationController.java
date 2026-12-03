@@ -19,6 +19,11 @@ public class AccountOperationController {
             @RequestHeader(value=DelegatedCustomer.HEADER,required=false) String proof, @AuthenticationPrincipal Jwt service) {
         return postings.transfer(request,key,service,proof);
     }
+    @PostMapping("/transfers/expire")
+    public TransferPostingOutcome expireTransfer(@Valid @RequestBody TransferPostingRequest request,
+            @RequestHeader("Idempotency-Key") @Pattern(regexp="[A-Za-z0-9._:-]{1,128}") String key, @AuthenticationPrincipal Jwt service) {
+        return postings.expireTransfer(request,key,service);
+    }
     @PostMapping("/loan-disbursements")
     public OperationResponse loan(@Valid @RequestBody LoanDisbursementRequest request,
             @RequestHeader("Idempotency-Key") @Pattern(regexp="[A-Za-z0-9._:-]{1,128}") String key, @AuthenticationPrincipal Jwt service) {

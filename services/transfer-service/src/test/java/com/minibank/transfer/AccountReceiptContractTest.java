@@ -15,7 +15,7 @@ class AccountReceiptContractTest {
                           {"id":"%s","operationId":"%s","accountId":"%s","direction":"CREDIT","amount":"1.00","currency":"AZN","bookingTime":"2026-11-02T00:00:00Z","description":"Transfer"}]}}
             """.formatted(operation,transfer,operation,transfer,UUID.randomUUID(),operation,a,UUID.randomUUID(),operation,b);
         var outcome=new ObjectMapper().readValue(json,AccountPostingClient.Outcome.class);
-        var work=new TransferWork(transfer,operation,"key",a,b,new java.math.BigDecimal("1.00"),"AZN","Transfer",UUID.randomUUID());
+        var work=new TransferWork(transfer,operation,"key",a,b,new java.math.BigDecimal("1.00"),"AZN","Transfer",UUID.randomUUID(),java.time.Instant.now());
         assertTrue(TransferProcessor.terminal(work,outcome));
     }
 }

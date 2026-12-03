@@ -44,7 +44,7 @@ public class Transfer {
     TransferWork claim() {
         if(!available()) throw new IllegalStateException("Transfer is not available");
         leaseId=UUID.randomUUID(); leaseUntil=Instant.now().plusSeconds(60); attempts++; updatedAt=Instant.now();
-        return new TransferWork(id,operationId,"transfer:"+id,sourceAccountId,destinationAccountId,amount,currency,"MiniBank transfer "+reference,leaseId);
+        return new TransferWork(id,operationId,"transfer:"+id,sourceAccountId,destinationAccountId,amount,currency,"MiniBank transfer "+reference,leaseId,createdAt);
     }
     boolean holds(UUID lease) { return status==TransferStatus.PENDING && lease.equals(leaseId); }
     void complete(Instant bookedAt) { requirePending(); status=TransferStatus.COMPLETED; completedAt=bookedAt; failureCode=null; failureHttpStatus=null; release(); }

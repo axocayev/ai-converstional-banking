@@ -31,7 +31,8 @@ class TransferWorkflowTest {
     @org.springframework.boot.test.context.TestConfiguration @EnableTransactionManagement @EnableJpaRepositories(basePackageClasses=TransferRepository.class)
     static class Config {
         @Bean DataSource dataSource() throws Exception {
-            var ds=new org.h2.jdbcx.JdbcDataSource();ds.setURL("jdbc:h2:mem:transfer-workflow;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
+            // H2 binds CHECK constraints to the session that created them, so the migrating connection must stay pooled.
+            var ds=new com.zaxxer.hikari.HikariDataSource();ds.setJdbcUrl("jdbc:h2:mem:transfer-workflow;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
             try(var connection=ds.getConnection()) {
                 var database=liquibase.database.DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new liquibase.database.jvm.JdbcConnection(connection));
                 new liquibase.Liquibase("db/changelog/db.changelog-master.yaml",new liquibase.resource.ClassLoaderResourceAccessor(),database).update(new liquibase.Contexts(),new liquibase.LabelExpression());
@@ -50,7 +51,7 @@ class TransferWorkflowTest {
         @Bean FakeAccount account() { return new FakeAccount(); }
         @Bean FailingOutbox outbox(JdbcTemplate jdbc) { return new FailingOutbox(jdbc); }
         @Bean TransferTransactions transactions(TransferRepository r,JdbcTemplate j,FailingOutbox out) { return new TransferTransactions(r,j,out); }
-        @Bean TransferProcessor processor(TransferTransactions t,FakeAccount a) { return new TransferProcessor(t,a); }
+        @Bean TransferProcessor processor(TransferTransactions t,FakeAccount a) { return new TransferProcessor(t,a,java.time.Duration.ofMinutes(15)); }
         @Bean TransferService service(TransferRepository r,CustomerAccess c,AccountOwnershipClient o,TransferTransactions t,TransferProcessor p) { return new TransferService(r,c,o,t,p); }
     }
     static class FailingOutbox extends TransferOutbox {
@@ -75,6 +76,9 @@ class TransferWorkflowTest {
             outcomes.put(w.operationId(),new Outcome(w.operationId(),w.id(),"POSTED",null,null,null,operation));
             if(mode==Mode.OUTCOME_UNAVAILABLE) { unavailable=true;throw new IllegalStateException("Commit acknowledged by database, response lost"); }
             if(mode==Mode.LOST_AFTER_COMMIT) throw new IllegalStateException("Response lost");
+        }
+        @Override public synchronized void expire(TransferWork w) {
+            outcomes.putIfAbsent(w.operationId(),new Outcome(w.operationId(),w.id(),"REJECTED",409,"AUTHORIZATION_EXPIRED","Expired",null));
         }
         synchronized void reset() { mode=Mode.NORMAL;unavailable=false;postings=0;requests=0;outcomes.clear(); }
     }
@@ -145,6 +149,14 @@ class TransferWorkflowTest {
         account.mode=FakeAccount.Mode.BEFORE_AUTH;var request=body();var pending=service.create(request,"before-auth",customer());
         account.mode=FakeAccount.Mode.NORMAL;int calls=account.requests;processor.advance(pending.id(),null);assertEquals(calls,account.requests);assertEquals(0,account.postings);
         var complete=service.create(request,"before-auth",customer());assertEquals(pending.operationId(),complete.operationId());assertEquals(TransferStatus.COMPLETED,complete.status());
+    }
+    @Test void neverAuthorizedTransferFailsAfterItsDeadlineAndCannotPostLater() {
+        account.mode=FakeAccount.Mode.BEFORE_AUTH;var request=body();var pending=service.create(request,"abandoned",customer());
+        account.mode=FakeAccount.Mode.NORMAL;processor.advance(pending.id(),null);assertEquals(TransferStatus.PENDING,service.get(pending.id(),customer()).status());
+        jdbc.update("update transfers set created_at=? where id=?",java.sql.Timestamp.from(Instant.now().minusSeconds(901)),pending.id());
+        processor.advance(pending.id(),null);
+        var expired=service.get(pending.id(),customer());assertEquals(TransferStatus.FAILED,expired.status());assertEquals("AUTHORIZATION_EXPIRED",expired.failureCode());
+        assertEquals(TransferStatus.FAILED,service.create(request,"abandoned",customer()).status());assertEquals(0,account.postings);assertEquals(0,events());
     }
     @Test void rejectedReceiptIsTerminalEvenWhenFundsLaterBecomeAvailable() {
         account.mode=FakeAccount.Mode.REJECT;var request=body();var rejected=service.create(request,"reject",customer());assertEquals(TransferStatus.FAILED,rejected.status());

@@ -62,6 +62,21 @@ public class PostingService {
         }
         return result(state);
     }
+    /** Durably refuses a transfer that never received customer authorization. An existing authorization or outcome always wins. */
+    public TransferPostingOutcome expireTransfer(TransferPostingRequest request,String key,Jwt service) {
+        if(request.sourceAccountId().equals(request.destinationAccountId())) throw new AccountProblem(400,"INVALID_ACCOUNTS","Source and destination must differ");
+        if(key==null || !key.matches("[A-Za-z0-9._:-]{1,128}") || key.startsWith("dev-funding:") || key.startsWith("migration-opening:")) throw new AccountProblem(400,"INVALID_IDEMPOTENCY_KEY","Invalid posting key");
+        Money.currency(request.currency());var amount=Money.amount(request.amount());String caller=service.getClaimAsString("azp");
+        if(intents.find(request.operationId()).isEmpty()) {
+            var source=account(request.sourceAccountId());
+            UUID customer=source.getCustomerId()!=null?source.getCustomerId():identities.resolve(source.ownerSubject());
+            // authorize() takes the same locks as a customer authorization, so exactly one of them is recorded.
+            intents.authorize(new PostingCommand(request.operationId(),key,request.transferId(),OperationType.TRANSFER,request.sourceAccountId(),request.destinationAccountId(),
+                    amount,request.currency(),request.description().strip(),caller,source.ownerSubject(),customer,null),
+                    new AccountProblem(409,"AUTHORIZATION_EXPIRED","Transfer was not authorized in time"));
+        }
+        return transaction.transferOutcome(request.operationId(),caller);
+    }
     private OperationResponse result(TransferPostingOutcome outcome) {
         if("REJECTED".equals(outcome.status())) throw new AccountProblem(outcome.errorStatus(),outcome.errorCode(),outcome.errorMessage());
         return outcome.operation();

@@ -56,6 +56,7 @@ minibank:
   transfers:
     rabbit-enabled: ${TRANSFER_EVENTS_ENABLED:true}
     reconciliation-enabled: ${TRANSFER_RECONCILIATION_ENABLED:true}
+    authorization-ttl: ${TRANSFER_AUTHORIZATION_TTL:15m}
     reconcile-delay-ms: ${TRANSFER_RECONCILE_DELAY_MS:5000}
     outbox-delay-ms: ${TRANSFER_OUTBOX_DELAY_MS:2000}
   identity:
