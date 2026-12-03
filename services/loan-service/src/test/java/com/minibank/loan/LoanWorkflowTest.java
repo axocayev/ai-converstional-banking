@@ -34,7 +34,8 @@ class LoanWorkflowTest {
     @org.springframework.boot.test.context.TestConfiguration @EnableTransactionManagement @EnableMethodSecurity @EnableJpaRepositories(basePackageClasses=LoanRepository.class)
     static class Config {
         @Bean DataSource dataSource() throws Exception {
-            var ds=new org.h2.jdbcx.JdbcDataSource();ds.setURL("jdbc:h2:mem:loan-workflow;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
+            // H2 binds CHECK constraints to the session that created them, so the migrating connection must stay pooled.
+            var ds=new com.zaxxer.hikari.HikariDataSource();ds.setJdbcUrl("jdbc:h2:mem:loan-workflow;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
             try(var c=ds.getConnection()) {var db=liquibase.database.DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new liquibase.database.jvm.JdbcConnection(c));new liquibase.Liquibase("db/changelog/db.changelog-master.yaml",new liquibase.resource.ClassLoaderResourceAccessor(),db).update(new liquibase.Contexts(),new liquibase.LabelExpression());}return ds;
         }
         @Bean LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource ds) {
