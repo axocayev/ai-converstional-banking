@@ -22,7 +22,7 @@ public class DocumentService {
         DocumentAccess.admin(jwt);
         if(!indexing.tryAcquire())throw new ApiProblem(429,"INGESTION_BUSY","Another document is being indexed; retry later");
         try{var snapshot=repository.snapshot(id);var doc=snapshot.document();if(doc.version()!=expected)throw new ApiProblem(409,"VERSION_CONFLICT","Document version changed");
-            var index=embeddings.index(snapshot.chunks());return repository.publish(id,expected,new Metadata(doc.title(),doc.classification(),doc.effectiveDate(),doc.requiredPermissions()),doc.checksum(),snapshot.chunks(),index,jwt.getSubject());
+            var chunks=chunker.split(DocumentChunker.rejoin(snapshot.chunks()));var index=embeddings.index(chunks);return repository.publish(id,expected,new Metadata(doc.title(),doc.classification(),doc.effectiveDate(),doc.requiredPermissions()),doc.checksum(),chunks,index,jwt.getSubject());
         }finally{indexing.release();}
     }
     public List<Snippet> query(Jwt jwt,Query query){var access=DocumentAccess.reader(jwt);return repository.search(query,access,embeddings.modelId(),embeddings.query(query.text()));}

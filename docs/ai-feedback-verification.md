@@ -1,6 +1,6 @@
 # Document-answer verification and feedback
 
-The document branch has an explicit, deterministic retrieve/select/verify loop. It does not expose document text to a generative model or financial tools.
+The document branch has an explicit retrieve/select/verify loop. The chat model selects a passage; deterministic checks verify it. Document text is sent to the configured chat model but never to financial tools.
 
 ```mermaid
 flowchart LR
@@ -17,9 +17,9 @@ flowchart LR
 
 ## Verification boundary
 
-The independent verifier checks source ID/version/title/page, finite similarity, passage containment in the exact retrieved text, clause-number binding and a complete ending. A question explicitly asking how many weeks/days/months must have an explicit numeric duration in the selected evidence. It records a SHA-256 hash of the source chunk for review. `Checked against source` means these checks passed; it is not certification that the underlying policy is factually correct or current beyond the trusted API's active-version/effective-date filter.
+The independent verifier checks source ID/version/title/page, finite similarity, passage containment in the exact retrieved text, clause-number binding and a complete ending. It records a SHA-256 hash of the source chunk for review. `Checked against source` means these checks passed; it is not certification that the underlying policy is factually correct or current beyond the trusted API's active-version/effective-date filter.
 
-Only incomplete/no-match/missing-duration outcomes can cause one retry. The second query removes common question words, widens retrieval from 10 to 20 and keeps the original authenticated identity, access classifications, required permissions and active-version filters. The original question remains the verification target. No evidence, ambiguous evidence, access denial, malformed evidence or retrieval failure stops the loop. At most two retrieval calls are possible. A failed verification never becomes a confident answer or an alternative permission grant.
+Only incomplete/no-match outcomes can cause one retry. It widens retrieval from 10 to 20, considers only new evidence and keeps the original authenticated identity, access classifications, required permissions and active-version filters. The original question remains the verification target. No evidence, ambiguous evidence, access denial, malformed evidence or retrieval failure stops the loop. At most two retrieval calls are possible. A failed verification never becomes a confident answer or an alternative permission grant.
 
 The graph emits content-free verification metadata: status, reason code, attempt count, document ID/version, page, clause, chunk hash and verifier version. Low-cardinality Micrometer counters use only status/code/attempt count. Raw questions, document text, credentials and customer IDs do not enter these metrics.
 
@@ -68,3 +68,12 @@ An additional regression ensures a failed composite turn cannot advertise an ear
 A private orchestrator-schema backup preceded the additive migration. Gateway, orchestrator and frontend were rebuilt and redeployed. Builder heap defaults are now bounded (Gradle 256 MiB, Node 768 MiB) to reduce memory pressure on the local demo engine; these affect build processes, not application runtime heaps. The upload scanner still needed a restart after the combined test/build load. No chat service was paused for validation, and no financial operation was executed.
 
 Final rollout checks passed for the exact sprint and epic clauses, citations and owned saved-history reads. The upload scanner's network health probe passed after recovery. The source documents and access rules were unchanged.
+
+## How every document is answered
+
+The same rules apply to PDF, Word, Markdown and text files, with or without numbered clauses.
+
+- The section the model selects for the question is quoted, ending at a complete sentence, list item or table row.
+- When one phrase clearly answers the question, it is shown first. It is copied from the source, never generated.
+- If the question fits several products, the assistant lists them and asks which one is meant.
+- No answer is given when the question is about a product the documents do not describe.

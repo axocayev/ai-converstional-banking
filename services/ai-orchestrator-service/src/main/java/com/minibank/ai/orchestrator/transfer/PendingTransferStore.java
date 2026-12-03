@@ -40,9 +40,15 @@ public class PendingTransferStore {
     public PendingTransfer prepare(UUID session,String subject,UUID customer,TransferInput input,String reference,String sourceMask,String destinationMask){
         return tx.execute(t->{
             requireSession(session,subject,customer,true);
-            String fingerprint=fingerprint(input,reference);
-            var previous=jdbc.query("select * from ai_pending_transfers where session_id=? and preparation_key=?",ROW,session,fingerprint);
-            if(!previous.isEmpty())return get(previous.getFirst().id(),subject,customer);
+            // The session lock serializes attempts. Only an action that can never move funds may be prepared again.
+            int attempt=0;String fingerprint;
+            while(true){
+                fingerprint=fingerprint(input,reference,attempt++);
+                var previous=jdbc.query("select * from ai_pending_transfers where session_id=? and preparation_key=?",ROW,session,fingerprint);
+                if(previous.isEmpty())break;
+                var current=get(previous.getFirst().id(),subject,customer);
+                if(!Set.of("CANCELLED","EXPIRED").contains(current.status()))return current;
+            }
             Instant now=clock.instant();
             var superseded=jdbc.queryForList("select id from ai_pending_transfers where session_id=? and status='PREPARED'",UUID.class,session);
             for(UUID old:superseded){
@@ -99,8 +105,8 @@ public class PendingTransferStore {
     }
     private void audit(UUID id,String subject,String outcome){jdbc.update("insert into ai_transfer_action_audit(id,action_id,actor_subject,outcome,occurred_at) values(?,?,?,?,?)",UUID.randomUUID(),id,subject,outcome,Timestamp.from(clock.instant()));}
     static String mask(String value){return value!=null&&value.matches("\\*{4}( [A-Za-z0-9]{1,4})?")?value:"****";}
-    private static String fingerprint(TransferInput input,String reference){
-        try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest((input.sourceAccountId()+"|"+input.destinationAccountId()+"|"+input.amount().setScale(2)+"|"+input.currency()+"|"+reference).getBytes(StandardCharsets.UTF_8)));}
+    private static String fingerprint(TransferInput input,String reference,int attempt){
+        try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest((input.sourceAccountId()+"|"+input.destinationAccountId()+"|"+input.amount().setScale(2)+"|"+input.currency()+"|"+reference+(attempt==0?"":"|attempt:"+attempt)).getBytes(StandardCharsets.UTF_8)));}
         catch(java.security.NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
     }
 }

@@ -11,18 +11,6 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class TransferHistoryTest {
-    @Test void reportedAzerbaijaniPromptRoutesToHistoryWithoutModelClassification(){
-        var router=new IntentRouter(message->{fail("Explicit transfer history should not need classification");return "";},1);
-        for(String message:List.of("sonuncu 5 transferi göstər","son 5 köçürməni göstər","sonuncu 5 transferi goster","show my last 5 transfers")){
-            assertEquals(List.of(Intent.TRANSFER),router.route(message));assertEquals(5,TransferHistoryQuery.limit(message));assertTrue(TransferHistoryQuery.requested(message));
-        }
-        assertFalse(TransferHistoryQuery.requested("I want to transfer"));assertFalse(TransferHistoryQuery.requested("account-1 hesabımdan 5 AZN hesaba köçür"));
-    }
-    @Test void countsAreBoundedAndAmbiguityIsRejected(){
-        assertEquals(5,TransferHistoryQuery.limit("show recent transfers"));assertEquals(3,TransferHistoryQuery.limit("show 3 transfers"));
-        for(String message:List.of("last 0 transfers","last -5 transfers","last 21 transfers","last 5.5 transfers","last 99999999999999999 transfers","last 3 transfers and last 5 transfers"))
-            assertThrows(IllegalArgumentException.class,()->TransferHistoryQuery.limit(message));
-    }
     @Test void formatterUsesNewestAuthoritativeRowsAndDoesNotExposeAccountIdentifiers(){
         List<TransferHistoryItem> rows=new ArrayList<>();
         for(int i=1;i<=7;i++)rows.add(new TransferHistoryItem(new UUID(0,i),"**** 1234","unmasked-destination",new BigDecimal(i+".25"),"AZN",i==7?"PENDING":"COMPLETED","MBT-"+i,Instant.parse("2026-11-08T12:00:00Z").plusSeconds(i)));
@@ -43,23 +31,23 @@ class TransferHistoryTest {
         return org.springframework.security.oauth2.jwt.Jwt.withTokenValue("test-only-token").header("alg","RS256").subject("alice")
                 .claim("realm_access",Map.of("roles",List.of("CUSTOMER"))).claim("resource_access",Map.of("minibank-api",Map.of("roles",List.of(permission)))).claim("scope",permission).build();
     }
-    private BankingAgentState run(BankingApiClient api,String message,String permission){
+    private BankingAgentState run(BankingApiClient api,Integer limit,String permission){
         var factory=new BankingToolsFactory(api,new ToolAuthorizationPolicy(false));var context=factory.resolve(user(permission),"history-test");
         var id=new BankingAgentState.Identity(UUID.randomUUID(),"alice",context.customerId());
         var draft=new TransferAgent.Context("old-source","old-destination","","",TransferAgent.Awaiting.AMOUNT,"az");
-        return GraphRoutingTest.graph(m->"{\"intents\":[\"UNSUPPORTED\"]}").run(id,message,"Previous topics: [TRANSFER]","history-test",factory.reads(context),AccountAgent.Context.empty(),draft,
+        return GraphRoutingTest.graph(m->"{\"intents\":[\"TRANSFER_HISTORY\"],\"language\":\"az\"}",(i,m)->"{\"kind\":\"OWN\",\"limit\":"+limit+"}").run(id,"sonuncu transferləri göstər","Previous topics: [TRANSFER]","history-test",factory.reads(context),AccountAgent.Context.empty(),draft,
                 state->{throw new AssertionError("History must never invoke preparation");});
     }
     @Test void realGraphReadsHistoryWithoutPreparingOrExecutingAndPausesTheOldAmountQuestion(){
         var api=api();when(api.transfers(any(),eq(5))).thenReturn(List.of(new TransferHistoryItem(UUID.randomUUID(),"**** 1234","**** 5678",new BigDecimal("77.00"),"AZN","COMPLETED","MBT-known",Instant.parse("2026-11-08T12:00:00Z"))));
-        var result=run(api,"sonuncu 5 transferi göstər","transfers:create");
+        var result=run(api,null,"transfers:create");
         assertEquals("OK",result.toolResults().getFirst().status());assertTrue(result.<String>value("response").orElseThrow().contains("77.00 AZN"));assertNull(result.transferAction());
         assertEquals(TransferAgent.Awaiting.NONE,result.transferContext().awaiting());assertEquals("old-source",result.transferContext().source());
         verify(api).transfers(any(),eq(5));verify(api,never()).balances(any());verify(api,never()).executeTransfer(any(),any(),any());verify(api,never()).transfer(any(),any(),any());
     }
     @Test void permissionDenialAndInvalidLimitsNeverCallTheBank(){
-        var api=api();assertEquals("TOOL_AUTHORIZATION_DENIED",run(api,"sonuncu 5 transferi göstər","accounts:read").error());
-        assertEquals("INVALID",run(api,"sonuncu 21 transferi göstər","transfers:create").toolResults().getFirst().status());
+        var api=api();assertEquals("TOOL_AUTHORIZATION_DENIED",run(api,5,"accounts:read").error());
+        for(int limit:new int[]{0,-5,21})assertEquals("INVALID",run(api,limit,"transfers:create").toolResults().getFirst().status());
         verify(api,never()).transfers(any(),anyInt());verify(api,never()).executeTransfer(any(),any(),any());
     }
 }

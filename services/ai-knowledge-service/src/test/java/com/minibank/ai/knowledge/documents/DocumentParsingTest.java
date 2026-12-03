@@ -55,5 +55,27 @@ class DocumentParsingTest {
         assertEquals(64,result.getFirst().checksum().length());assertTrue(result.stream().allMatch(c->c.text().length()<=1200));
         assertTrue(result.getFirst().text().contains(result.get(1).text().substring(0,100)));
     }
+    @Test void chunksKeepHeadingsAndEndAtCompleteSentences(){
+        String text="Ani kredit [1, 2]\n"+"Kredit müştərilər üçün nəzərdə tutulur və onlayn verilir. ".repeat(30)+"\nSahibkar krediti\nMaksimum müddət 36 aydır.";
+        var chunks=new DocumentChunker().split(List.of(new Page(1,text)));
+        assertTrue(chunks.size()>2);assertTrue(chunks.stream().allMatch(c->c.text().endsWith(".")));
+        assertEquals("Ani kredit [1, 2]",chunks.get(1).section());assertEquals("Sahibkar krediti",chunks.getLast().section());
+    }
+    @Test void markdownSubheadingsKeepTheirParent(){
+        var chunks=new DocumentChunker().split(List.of(new Page(null,"# Ani kredit\n## Şərtlər\nMüddət 24 ay.\n# Sahibkar krediti\n## Şərtlər\nMüddət 36 ay.")));
+        assertEquals(List.of("Ani kredit › Şərtlər","Sahibkar krediti › Şərtlər"),chunks.stream().map(Chunk::section).toList());
+    }
+    @Test void reindexingRebuildsTextFromOlderOverlappingChunksExactly(){
+        var sentences=new StringBuilder("Ani kredit\n");for(int i=0;i<80;i++)sentences.append("Bənd nömrə ").append(i).append(" kredit şərtlərini izah edir.\n");
+        String text=sentences.toString().strip();var old=new ArrayList<Chunk>();
+        for(int start=0;start<text.length();start+=1020){int end=Math.min(start+1200,text.length());old.add(new Chunk(old.size(),1,"",text.substring(start,end).strip(),""));if(end==text.length())break;}
+        assertEquals(text.replaceAll("\\s+"," "),DocumentChunker.rejoin(old).getFirst().text().replaceAll("\\s+"," "));
+        var once=new DocumentChunker().split(DocumentChunker.rejoin(old));assertEquals(once,new DocumentChunker().split(DocumentChunker.rejoin(once)));
+    }
+    @Test void wordHeadingsListsAndTablesKeepTheirStructure()throws Exception{
+        var bytes=docx("<w:document xmlns:w='urn:w'><w:p><w:pPr><w:pStyle w:val='Heading1'/></w:pPr><w:r><w:t>Ani kredit</w:t></w:r></w:p><w:p><w:pPr><w:numPr/></w:pPr><w:r><w:t>Girovsuz</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Müddət</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>24 ay</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:document>","x","x");
+        String text=parser.parse("x.docx","application/vnd.openxmlformats-officedocument.wordprocessingml.document",bytes).getFirst().text().replaceAll("\\h+"," ");
+        assertTrue(text.contains("# Ani kredit\n"),text);assertTrue(text.contains("• Girovsuz"),text);assertTrue(text.contains("Müddət | 24 ay"),text);
+    }
     @Test void invalidEmbeddingValuesCannotBeStored(){for(float[] vector:List.of(new float[0],new float[]{0,0},new float[]{Float.NaN},new float[]{Float.POSITIVE_INFINITY}))assertThrows(ApiProblem.class,()->DocumentEmbeddings.literal(vector));}
 }

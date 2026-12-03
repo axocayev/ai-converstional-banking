@@ -4,59 +4,48 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
+/** The model reads the language; these tests assume it can be wrong. */
 class TransferAgentLanguageTest {
     static final String DESTINATION="29d0eb40-4e77-47a4-a448-e63ed861f654";
-    static final String MESSAGE="mənim account-1 hesabımdan 77 azn "+DESTINATION+"  hesaba köçür";
-    final TransferAgent agent=new TransferAgent();
-    @Test void extractsExactReportedAzerbaijaniInstruction(){
-        var result=agent.extract(MESSAGE,TransferAgent.Context.empty());
-        assertEquals("",result.clarification());assertEquals("account-1",result.context().source());
-        assertEquals(DESTINATION,result.context().recipient());assertEquals("77.00",result.context().amount());
+    static final TransferAgent.Context EMPTY=TransferAgent.Context.empty(),OLD=new TransferAgent.Context("old-source",DESTINATION,"5.00","Old note");
+    static String reading(String action,boolean fresh,String source,String recipient,String amount,String currency,String reference){
+        return "{\"action\":\""+action+"\",\"newTransfer\":"+fresh+",\"source\":"+quote(source)+",\"recipient\":"+quote(recipient)+",\"amount\":"+quote(amount)+",\"currency\":"+quote(currency)+",\"reference\":"+quote(reference)+"}";
     }
-    @Test void demonstrativeBeforeAccountDoesNotReplaceTheExactRecipientIdentifier(){
-        for(String demonstrative:List.of("bu","o","həmin","hemin")){
-            var result=agent.extract(MESSAGE.replace("hesaba",demonstrative+" hesaba"),TransferAgent.Context.empty());
-            assertEquals("",result.clarification());assertEquals(DESTINATION,result.context().recipient());
+    static String quote(String value){return value==null?"null":"\""+value+"\"";}
+    static TransferAgent.Extraction read(String message,TransferAgent.Context previous,String reading){return new TransferAgent((i,m)->{assertFalse(m.contains(DESTINATION));return reading;}).extract(message,previous,"az");}
+    static TransferAgent.Extraction prepare(String message,String source,String recipient,String amount){return read(message,EMPTY,reading("PREPARE",true,source,recipient,amount,"AZN",null));}
+    @Test void extractsExactAzerbaijaniInstruction(){
+        var result=prepare("mənim account-1 hesabımdan 77 azn "+DESTINATION+"  hesaba köçür","account-1","ID1","77");
+        assertEquals("",result.clarification());assertEquals(new TransferAgent.Context("account-1",DESTINATION,"77.00","",TransferAgent.Awaiting.NONE,"az"),result.context());
+    }
+    @Test void valuesTheCustomerDidNotWriteAreRejected(){
+        assertFalse(prepare("Send 1 AZN to "+DESTINATION,"account-1","ID1","1").clarification().isEmpty());
+        assertFalse(prepare("Send money to "+DESTINATION,null,"ID1","50").clarification().isEmpty());
+        assertFalse(prepare("Send 10 AZN","account-1","ID1","10").clarification().isEmpty());
+        assertFalse(prepare("account-1 hesabımdan 10 AZN köçür","account-1",OLD.recipient(),"10").clarification().isEmpty());
+        assertFalse(read("Send 10 AZN",EMPTY,reading("PREPARE",true,null,null,"10","AZN","Rent")).clarification().isEmpty());
+    }
+    @Test void aSecondAmountOrAccountIsNeverIgnored(){
+        for(String message:List.of("send 10 AZN from account-1 to "+DESTINATION+" but actually 20","send 10 AZN or 12 AZN from account-1 to "+DESTINATION,"send 10 AZN from account-1 to "+DESTINATION+" or 11111111-1111-4111-8111-111111111111","from account-2 account-1 send 10 AZN to "+DESTINATION))
+            assertFalse(prepare(message,"account-1","ID1","10").clarification().isEmpty(),message);
+    }
+    @Test void invalidAmountsAndCurrenciesKeepTheDraft(){
+        var waiting=new TransferAgent.Context("source",DESTINATION,"","",TransferAgent.Awaiting.AMOUNT,"az");
+        for(String amount:List.of("-1","0","1.234","77,5","100000000000000000")){
+            var result=read(amount,waiting,reading("PREPARE",false,null,null,amount,null,null));assertFalse(result.clarification().isEmpty(),amount);assertEquals(waiting,result.context());
         }
+        for(String currency:List.of("USD","OTHER"))assertFalse(read("10 "+currency,waiting,reading("PREPARE",false,null,null,"10",currency,null)).clarification().isEmpty());
     }
-    @Test void thisAccountWithoutAnIdentifierRequiresRecipientClarification(){
-        var result=agent.extract("account-1 hesabımdan 88 AZN bu hesaba köçür",TransferAgent.Context.empty());
-        assertEquals("",result.context().recipient());
+    @Test void chatDecisionsAndUnclearInstructionsChangeNothing(){
+        for(String action:List.of("DECISION","UNCLEAR")){var result=read("təsdiq et",OLD,reading(action,false,"account-1","ID1","9","AZN",null));assertFalse(result.clarification().isEmpty());assertEquals(OLD.amount(),result.context().amount());assertEquals(OLD.recipient(),result.context().recipient());}
     }
-    @Test void explicitAzerbaijaniTransferOverridesPreviousAccountTopicAndIncorrectModelRoute(){
-        var router=new IntentRouter(message->{fail("Literal transfer must not be misrouted by the model");return "";},1);
-        assertEquals(List.of(Intent.TRANSFER),router.route(MESSAGE,"Previous topics: [ACCOUNT]"));
-        assertEquals(List.of(Intent.TRANSFER),IntentRouter.fallback(MESSAGE));
+    @Test void newInstructionNeverInheritsOldDetails(){
+        var result=read("account-1 hesabımdan köçür",OLD,reading("PREPARE",true,"account-1",null,null,null,null)).context();
+        assertEquals("account-1",result.source());assertEquals("",result.recipient()+result.amount()+result.reference());
     }
-    @Test void supportsAsciiSpellingAndRecipientPossessiveSuffix(){
-        var result=agent.extract("menim account-1 hesabimdan "+DESTINATION+" hesabina 77 AZN gonder",TransferAgent.Context.empty());
-        assertTrue(result.clarification().isEmpty());assertEquals("account-1",result.context().source());assertEquals(DESTINATION,result.context().recipient());
+    @Test void aReplyWithOnlyTheRequestedDetailKeepsTheOthers(){
+        var waiting=new TransferAgent.Context("source",DESTINATION,"","",TransferAgent.Awaiting.AMOUNT,"az");
+        var result=read("30 manat olsun",waiting,reading("PREPARE",true,null,null,"30","AZN",null)).context();assertEquals("source",result.source());assertEquals("30.00",result.amount());
     }
-    @Test void newAzerbaijaniInstructionNeverInheritsOldRecipientOrAmount(){
-        var result=agent.extract("account-1 hesabımdan köçür",new TransferAgent.Context("old-source",DESTINATION,"5.00","Old note"));
-        assertEquals("account-1",result.context().source());assertEquals("",result.context().recipient());assertEquals("",result.context().amount());assertEquals("",result.context().reference());
-    }
-    @Test void conflictingMixedLanguageIdentifiersRequireClarification(){
-        assertFalse(agent.extract("from account-2 "+MESSAGE,TransferAgent.Context.empty()).clarification().isEmpty());
-        assertFalse(agent.extract(MESSAGE+" to other-account",TransferAgent.Context.empty()).clarification().isEmpty());
-    }
-    @Test void azerbaijaniNegationAmbiguityAndChatApprovalCannotPrepare(){
-        for(String message:List.of(MESSAGE.replace("köçür","köçürmə"),MESSAGE.replace("77 azn","hamısını"),MESSAGE+" təsdiq et",MESSAGE+" və 88 AZN də göndər"))
-            assertFalse(agent.extract(message,TransferAgent.Context.empty()).clarification().isEmpty(),message);
-    }
-    @Test void bareValuesAreAcceptedOnlyForTheRequestedField(){
-        var source=new TransferAgent.Context("","","","",TransferAgent.Awaiting.SOURCE,"en");
-        assertEquals("account-1",agent.extract("account-1",source).context().source());
-        assertEquals("",agent.extract("77",source).context().amount());
-        var recipient=new TransferAgent.Context("source","","","",TransferAgent.Awaiting.RECIPIENT,"en");
-        assertEquals(DESTINATION,agent.extract(DESTINATION,recipient).context().recipient());
-        var amount=new TransferAgent.Context("source",DESTINATION,"","",TransferAgent.Awaiting.AMOUNT,"az");
-        assertEquals("77.00",agent.extract("77",amount).context().amount());assertEquals("az",agent.extract("77",amount).context().language());
-        assertEquals("",agent.extract("77",TransferAgent.Context.empty()).context().amount());
-        assertFalse(TransferAgent.interactiveReply("what is my balance?",amount));
-        assertFalse(TransferAgent.interactiveReply("77",amount.waiting(TransferAgent.Awaiting.REVIEW)));
-    }
-    @Test void englishCapitalIDoesNotSelectAzerbaijaniLanguage(){
-        assertEquals("en",agent.extract("I want to transfer",TransferAgent.Context.empty()).context().language());
-    }
+    @Test void unusableModelOutputFails(){assertThrows(IllegalStateException.class,()->read("send",EMPTY,"{\"action\":\"EXECUTE\"}"));}
 }

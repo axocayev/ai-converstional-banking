@@ -12,8 +12,7 @@ final class LoanDisplay {
     private LoanDisplay() {
     }
 
-    static String format(Result<?> result, String message) {
-        boolean az = message.toLowerCase(Locale.ROOT).matches("(?s).*[əğıöüşç].*");
+    static String format(Result<?> result, boolean az) {
         if (result.status() != Status.OK)
             return az ? "Kredit məlumatları hazırda əlçatan deyil." : "Loan information is currently unavailable.";
         if (result.data() instanceof Loans page) {

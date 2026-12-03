@@ -82,3 +82,10 @@ databaseChangeLog:
         - sqlFile:
             path: ai-feedback.sql
             relativeToChangelogFile: true
+  - changeSet:
+      id: ai-memory-009
+      author: minibank
+      changes:
+        - sqlFile:
+            path: ai-memory.sql
+            relativeToChangelogFile: true

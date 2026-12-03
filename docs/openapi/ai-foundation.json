@@ -380,6 +380,116 @@
           }
         }
       }
+    },
+    "/api/v1/ai/memory": {
+      "get": {
+        "summary": "Read own memory options and saved memory",
+        "responses": {
+          "200": {
+            "description": "Options, facts, episodes and whether an account preference is saved"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Customer role required"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete all own saved memory; options are kept",
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Customer role required"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/memory/options": {
+      "put": {
+        "summary": "Set all four memory options",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "shortTerm",
+                  "longTerm",
+                  "semantic",
+                  "episodic"
+                ],
+                "properties": {
+                  "shortTerm": {
+                    "type": "boolean"
+                  },
+                  "longTerm": {
+                    "type": "boolean"
+                  },
+                  "semantic": {
+                    "type": "boolean"
+                  },
+                  "episodic": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved options"
+          },
+          "400": {
+            "description": "Missing or unknown option"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Customer role required"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/memory/facts/{id}": {
+      "delete": {
+        "summary": "Delete one own fact",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Customer role required"
+          },
+          "404": {
+            "description": "Owned fact not found"
+          }
+        }
+      }
     }
   },
   "components": {

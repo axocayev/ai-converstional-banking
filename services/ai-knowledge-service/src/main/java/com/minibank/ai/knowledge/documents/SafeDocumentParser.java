@@ -69,17 +69,32 @@ public class SafeDocumentParser {
         }
         if(xml==null||!contentType)throw bad("FILE_SIGNATURE","Invalid DOCX package");
         var factory=XMLInputFactory.newFactory();factory.setProperty(XMLInputFactory.SUPPORT_DTD,false);factory.setProperty("javax.xml.stream.isSupportingExternalEntities",false);
-        var reader=factory.createXMLStreamReader(new ByteArrayInputStream(xml));StringBuilder text=new StringBuilder();boolean inText=false;
+        var reader=factory.createXMLStreamReader(new ByteArrayInputStream(xml));StringBuilder text=new StringBuilder();boolean inText=false,inRow=false,styled=false;int cell=0;
         try{while(reader.hasNext()){
             int event=reader.next();
             if(event==XMLStreamConstants.DTD||event==XMLStreamConstants.ENTITY_REFERENCE)throw bad("UNSAFE_XML","Entities are forbidden");
-            if(event==XMLStreamConstants.START_ELEMENT){String name=reader.getLocalName();if(name.equals("t"))inText=true;if(name.equals("p"))text.append('\n');if(name.equals("tab"))text.append(' ');}
+            if(event==XMLStreamConstants.START_ELEMENT){String name=reader.getLocalName();if(name.equals("t"))inText=true;
+                // Structure is kept as text: "# " headings, "• " list items and "a | b" table rows.
+                if(name.equals("tr")){text.append('\n');inRow=true;cell=0;}
+                if(name.equals("tc")&&cell++>0)text.append(" |");
+                if(name.equals("p")){text.append(inRow?' ':'\n');styled=false;}
+                if(name.equals("pStyle")&&!inRow){
+                    String style=attribute(reader,"val");
+                    if(style.matches("(?i)title|heading ?[1-6]")){text.append("#".repeat(style.equalsIgnoreCase("title")?1:style.charAt(style.length()-1)-'0')).append(' ');styled=true;}
+                }
+                if(name.equals("numPr")&&!inRow&&!styled)text.append("• ");
+                if(name.equals("tab"))text.append(' ');}
             if(event==XMLStreamConstants.CHARACTERS&&inText)text.append(reader.getText());
             if(event==XMLStreamConstants.END_ELEMENT&&reader.getLocalName().equals("t"))inText=false;
+            if(event==XMLStreamConstants.END_ELEMENT&&reader.getLocalName().equals("tr"))inRow=false;
             if(text.length()>MAX_TEXT)throw bad("DOCUMENT_TEXT","Extracted text exceeds limit");
         }}finally{reader.close();}
         // DOCX pagination depends on the renderer; never invent page numbers.
         return List.of(new Page(null,text.toString()));
+    }
+    private static String attribute(XMLStreamReader reader,String name){
+        for(int i=0;i<reader.getAttributeCount();i++)if(reader.getAttributeLocalName(i).equals(name))return reader.getAttributeValue(i);
+        return "";
     }
     private void validateRelationships(byte[] xml)throws XMLStreamException {
         var factory=XMLInputFactory.newFactory();factory.setProperty(XMLInputFactory.SUPPORT_DTD,false);factory.setProperty("javax.xml.stream.isSupportingExternalEntities",false);

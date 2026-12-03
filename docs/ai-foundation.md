@@ -54,7 +54,7 @@ For this local engine, allocate at least 12 GB to Docker before starting the AI 
 The optional override routes both AI services to the host Ollama server, avoiding a second model instance inside Docker:
 
 ```sh
-ollama pull qwen3:8b
+ollama pull qwen3:8b   # or set AI_CHAT_MODEL in .env to another installed tool-calling model
 ollama pull nomic-embed-text
 docker compose -f docker-compose.yml -f docker-compose.host-ollama.yml --profile ai up -d ai-orchestrator-service ai-knowledge-service
 ```

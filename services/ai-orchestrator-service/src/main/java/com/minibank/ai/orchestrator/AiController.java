@@ -18,8 +18,10 @@ public class AiController {
     private final com.minibank.ai.orchestrator.graph.GraphConversationService service;
     private final ModelHealth health;
     private final JdbcTemplate jdbc;
+    private final String modelId;
 
-    public AiController(com.minibank.ai.orchestrator.graph.GraphConversationService service, ModelHealth health, JdbcTemplate jdbc) {
+    public AiController(com.minibank.ai.orchestrator.graph.GraphConversationService service, ModelHealth health, JdbcTemplate jdbc, @org.springframework.beans.factory.annotation.Value("${AI_CHAT_MODEL:qwen3:8b}") String modelId) {
+        this.modelId = modelId;
         this.service = service;
         this.health = health;
         this.jdbc = jdbc;
@@ -28,7 +30,7 @@ public class AiController {
     @GetMapping("/health")
     public ResponseEntity<?> health() {
         boolean up = health.health().getStatus().getCode().equals("UP");
-        return ResponseEntity.status(up ? 200 : 503).body(java.util.Map.of("status", up ? "UP" : "DOWN", "model", "qwen3:8b"));
+        return ResponseEntity.status(up ? 200 : 503).body(java.util.Map.of("status", up ? "UP" : "DOWN", "model", modelId));
     }
 
     @PostMapping("/chat")
@@ -45,7 +47,7 @@ public class AiController {
         try {
             var result = service.answer(request.conversationId(), user, request.message(), correlation);
             outcome = result.error().isEmpty() ? "COMPLETED" : "GRAPH_FAILED";
-            return new ConversationResponse(result.identity().sessionId(), result.<String>value("response").orElseThrow(), "qwen3:8b", correlation, result.accountAnswer(),result.transferAction(),result.<UUID>value("assistantMessageId").orElseThrow(),result.<AnswerVerification>value("knowledgeVerification").orElse(null));
+            return new ConversationResponse(result.identity().sessionId(), result.<String>value("response").orElseThrow(), modelId, correlation, result.accountAnswer(),result.transferAction(),result.<UUID>value("assistantMessageId").orElseThrow(),result.<AnswerVerification>value("knowledgeVerification").orElse(null));
         } finally {
             jdbc.update("insert into ai_invocation_audit(id,actor_subject,correlation_id,outcome,occurred_at) values(?,?,?,?,CURRENT_TIMESTAMP)", UUID.randomUUID(), user.getSubject(), correlation, outcome);
         }

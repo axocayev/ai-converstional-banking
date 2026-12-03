@@ -1,11 +1,6 @@
 package com.minibank.ai.orchestrator.graph;
 import com.minibank.ai.tools.*;
 import com.minibank.ai.BankingContracts.*;
-import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.chat.request.ChatRequest;
-import dev.langchain4j.model.chat.response.ChatResponse;
-import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import java.util.*;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -18,57 +13,68 @@ class AccountAgentTest {
  BankingApiClient api;AccountTools tools;
  Balance first=new Balance(A,"AZN",new BigDecimal("750.10"),"ACTIVE","**** 1234"),second=new Balance(B,"AZN",new BigDecimal("250.00"),"BLOCKED","**** 5678");
  @BeforeEach void setup(){api=mock(BankingApiClient.class);UUID customer=UUID.randomUUID();when(api.identity(any(),any())).thenReturn(new BankingApiClient.Identity("alice",customer));var jwt=org.springframework.security.oauth2.jwt.Jwt.withTokenValue("fixture").header("alg","none").subject("alice").claim("realm_access",Map.of("roles",List.of("CUSTOMER"))).claim("resource_access",Map.of("minibank-api",Map.of("roles",List.of("accounts:read")))).claim("scope","accounts:read").build();var factory=new BankingToolsFactory(api,new ToolAuthorizationPolicy(false));tools=factory.reads(factory.resolve(jwt,"trace")).accounts();when(api.balances(any())).thenReturn(List.of(first));when(api.account(any(),eq(A))).thenReturn(first);when(api.account(any(),eq(B))).thenReturn(second);}
- @Test void sumOfLastFiveUsesExactAggregationInsteadOfListingRows(){
-  var rows=java.util.stream.Stream.of("77.00","45.00","12.00","123.00","33.00").map(a->new Transaction("DEBIT",new BigDecimal(a),"AZN",Instant.parse("2026-11-08T12:00:00Z"))).toList();
-  when(api.transactions(any(),eq(A),eq(0),eq(20))).thenReturn(new Transactions(rows,0,20,5));
-  var result=new AccountAgent().answer("sum of last 5 transaction",AccountAgent.Context.empty(),tools);
-  assertEquals("OK",result.answer().status());assertTrue(result.answer().displayText().contains("DEBIT 290.00 AZN"));assertTrue(result.answer().displayText().contains("net -290.00 AZN"));assertTrue(result.answer().transactions().isEmpty());
-  verify(api,never()).transactions(any(),any(),eq(0),eq(5));
+ static String reading(String query,String account,Integer limit){return "{\"query\":\""+query+"\",\"account\":"+(account==null?null:"\""+account+"\"")+",\"limit\":"+limit+"}";}
+ AccountAgent.Outcome ask(String query,String account,Integer limit,AccountAgent.Context previous){return ask("message",query,account,limit,previous);}
+ AccountAgent.Outcome ask(String message,String query,String account,Integer limit,AccountAgent.Context previous){return new AccountAgent((i,m)->reading(query,account,limit)).answer(message,previous,tools);}
+ static final AccountAgent.Context NEW=AccountAgent.Context.empty();
+ static Transactions page(String direction,String... amounts){return new Transactions(Arrays.stream(amounts).map(a->new Transaction(direction,new BigDecimal(a),"AZN",Instant.parse("2026-11-08T12:00:00Z"))).toList(),0,20,amounts.length);}
+ @Test void amountsAndMasksComeOnlyFromTheBank(){
+  var result=ask("BALANCE",null,null,NEW);assertEquals("OK",result.answer().status());assertTrue(result.answer().displayText().contains("750.10 AZN"));
+  assertFalse(result.answer().displayText().contains(A.toString()));assertEquals("**** 1234",result.answer().accounts().getFirst().maskedAccountNumber());verify(api).account(any(),eq(A));
  }
- @Test void sumsExplicitSecondAccountInsteadOfRememberedFirst(){
-  when(api.balances(any())).thenReturn(List.of(first,second));
-  when(api.transactions(any(),eq(B),eq(0),eq(20))).thenReturn(new Transactions(List.of(new Transaction("CREDIT",new BigDecimal("42.00"),"AZN",Instant.parse("2026-11-08T12:00:00Z"))),0,20,1));
-  for(String request:List.of("sum of last 5 transactions for account-2","sum of last 5 transactions for account number 2","sum of last 5 transactions for account #2","sum of last 5 transactions for my 2nd account","sum of last 5 transactions for second account","sum of last 5 transactions for account ending 5678")){
-   var result=new AccountAgent().answer(request,new AccountAgent.Context(A,"SUM","en"),tools);
-   assertEquals("OK",result.answer().status(),request);assertEquals(B,result.context().accountId(),request);assertTrue(result.answer().displayText().contains("CREDIT 42.00 AZN"),request);assertEquals("account-2",result.answer().accounts().getFirst().accountRef());
-  }
-  verify(api,never()).transactions(any(),eq(A),anyInt(),anyInt());
+ @Test void listsAccountsAndAsksForSelectionWithMultipleAccounts(){
+  when(api.balances(any())).thenReturn(List.of(second,first));
+  var list=ask("LIST",null,null,NEW);assertEquals(2,list.answer().accounts().size());assertTrue(list.answer().displayText().contains("BLOCKED"));
+  var balance=ask("BALANCE",null,null,NEW);assertTrue(balance.answer().selectionRequired());verify(api,never()).account(any(),any());
+  assertEquals("BALANCE",ask("SAME","account-1",null,list.context()).context().query());
  }
- @Test void accountSwitchFollowupSumsOtherAccount(){
-  when(api.balances(any())).thenReturn(List.of(first,second));
-  when(api.transactions(any(),eq(B),eq(0),eq(20))).thenReturn(new Transactions(List.of(),0,20,0));
-  for(String request:List.of("account-2","what about my other account?")){
-   var result=new AccountAgent().answer(request,new AccountAgent.Context(A,"SUM","en"),tools);
-   assertEquals("OK",result.answer().status());assertEquals(B,result.context().accountId());
-  }
-  verify(api,never()).transactions(any(),eq(A),anyInt(),anyInt());
+ @Test void everyReferenceFormSelectsOnlyAnOwnedAccount(){
+  when(api.balances(any())).thenReturn(List.of(first,second));var remembered=new AccountAgent.Context(A,"BALANCE","en");
+  for(String reference:List.of("account-2","5678","OTHER"))assertEquals(B,ask("BALANCE",reference,null,remembered).context().accountId(),reference);
+  assertEquals(B,ask("balance for "+B,"BALANCE","ID1",null,remembered).context().accountId());
+  for(String reference:Arrays.asList(null,"CURRENT"))assertEquals(A,ask("BALANCE",reference,null,remembered).context().accountId());
+  for(String reference:List.of("account-99","9999","account-0","anything"))assertTrue(ask("BALANCE",reference,null,remembered).answer().selectionRequired(),reference);
+  when(api.balances(any())).thenReturn(List.of(first,second,new Balance(UUID.randomUUID(),"AZN",BigDecimal.ZERO,"ACTIVE")));
+  assertTrue(ask("BALANCE","OTHER",null,remembered).answer().selectionRequired());
  }
- @Test void unknownExplicitAccountNeverFallsBackToRememberedFirst(){
-  when(api.balances(any())).thenReturn(List.of(first,second));
-  for(String request:List.of("sum of last 5 transactions for account number 99","sum of last 5 transactions for third account","sum of last 5 transactions for account ending 9999")){
-   var result=new AccountAgent().answer(request,new AccountAgent.Context(A,"SUM","en"),tools);
-   assertTrue(result.answer().selectionRequired(),request);
-  }
+ @Test void anotherCustomersAccountIsNeverReadOrSelected(){
+  UUID victim=UUID.randomUUID();var result=ask("balance for "+victim,"BALANCE","ID1",null,NEW);
+  assertEquals("NOT_FOUND",result.answer().status());assertNull(result.context().accountId());assertFalse(result.answer().displayText().contains(victim.toString()));verify(api,never()).account(any(),eq(victim));
+ }
+ @Test void identifiersAreHiddenFromTheModel(){
+  new AccountAgent((instructions,message)->{assertEquals("balance for ID1",message);return reading("BALANCE","ID1",null);}).answer("balance for "+A,NEW,tools);verify(api).account(any(),eq(A));
+ }
+ @Test void accountButtonContinuesThePendingQuery(){
+  when(api.balances(any())).thenReturn(List.of(first,second));when(api.transactions(any(),eq(B),eq(0),eq(5))).thenReturn(page("DEBIT","12.30"));
+  var question=ask("TRANSACTIONS",null,null,new AccountAgent.Context(null,"BALANCE","az"));assertTrue(question.answer().displayText().contains("Hansı hesab"));
+  var result=ask("SAME","account-2",null,question.context());assertEquals("12.30",result.answer().transactions().getFirst().amount());assertEquals("az",result.context().language());
+ }
+ @Test void limitsAreBoundedAndUnsupportedFiltersAreDeclined(){
+  for(int limit:new int[]{0,-5,21})assertEquals("INVALID",ask("TRANSACTIONS",null,limit,NEW).answer().status());
+  var previous=new AccountAgent.Context(A,"BALANCE","en");var result=ask("UNSUPPORTED",null,null,previous);assertEquals("INVALID",result.answer().status());assertEquals(previous,result.context());
   verify(api,never()).transactions(any(),any(),anyInt(),anyInt());
  }
- @Test void newUnnamedSumAsksWhichAccountEvenAfterPreviousSelection(){
-  when(api.balances(any())).thenReturn(List.of(first,second));
-  var result=new AccountAgent().answer("sum of last 5 transactions",new AccountAgent.Context(A,"SUM","en"),tools);
-  assertEquals("SELECTION_REQUIRED",result.answer().status());assertEquals(2,result.answer().accounts().size());
-  assertTrue(result.answer().displayText().contains("Which account?"));
-  verify(api,never()).transactions(any(),any(),anyInt(),anyInt());
-  when(api.transactions(any(),eq(B),eq(0),eq(20))).thenReturn(new Transactions(List.of(),0,20,0));
-  var selected=new AccountAgent().answer("account-2",result.context(),tools);
-  assertEquals("OK",selected.answer().status());assertEquals(B,selected.context().accountId());assertTrue(selected.answer().displayText().contains("net 0.00 AZN"));
+ @Test void sumsAreExactAndCoverTheRequestedTransactions(){
+  when(api.transactions(any(),eq(A),eq(0),eq(20))).thenReturn(page("DEBIT","77.00","45.00","12.00","123.00","33.00","1000.00"));
+  assertTrue(ask("SUM",null,5,NEW).answer().displayText().contains("Last 5 transactions: CREDIT 0.00 AZN; DEBIT 290.00 AZN; net -290.00 AZN"));
+  assertTrue(ask("SUM",null,null,NEW).answer().displayText().contains("All transactions (6): CREDIT 0.00 AZN; DEBIT 1290.00 AZN"));
  }
- @Test void actualLangChainToolRequestExecutesAndAmountsComeOnlyFromApi(){ChatModel model=mock(ChatModel.class);when(model.chat(any(ChatRequest.class))).thenAnswer(call->{ChatRequest req=call.getArgument(0);String method=req.toolSpecifications().getFirst().name();String args=method.equals("getMyAccounts")?"{}":"{\"accountId\":\""+A+"\"}";return ChatResponse.builder().aiMessage(AiMessage.from(ToolExecutionRequest.builder().name(method).arguments(args).build())).build();});var outcome=new AccountAgent(model).answer("What is my balance?",AccountAgent.Context.empty(),tools);assertEquals("OK",outcome.answer().status());assertTrue(outcome.answer().displayText().contains("750.10 AZN"));assertFalse(outcome.answer().displayText().contains(A.toString()));assertEquals("**** 1234",outcome.answer().accounts().getFirst().maskedAccountNumber());verify(api).account(any(),eq(A));verify(model,times(2)).chat(any(ChatRequest.class));}
- @Test void listsActualStatusesAndAsksForSelectionWithMultipleAccounts(){when(api.balances(any())).thenReturn(List.of(second,first));var agent=new AccountAgent();var list=agent.answer("Show my accounts",AccountAgent.Context.empty(),tools);assertEquals(2,list.answer().accounts().size());assertTrue(list.answer().displayText().contains("BLOCKED"));var balance=agent.answer("What is my balance?",AccountAgent.Context.empty(),tools);assertTrue(balance.answer().selectionRequired());assertEquals("SELECTION_REQUIRED",balance.answer().status());verify(api,never()).account(any(),any());}
- @Test void selectionAndOtherAccountFollowupsAreBoundToFreshOwnedInventory(){when(api.balances(any())).thenReturn(List.of(first,second));var agent=new AccountAgent();var firstResult=agent.answer("balance for first account",AccountAgent.Context.empty(),tools);assertEquals(A,firstResult.context().accountId());var other=agent.answer("What about my other account?",firstResult.context(),tools);assertEquals(B,other.context().accountId());assertTrue(other.answer().displayText().contains("250.00 AZN"));when(api.balances(any())).thenReturn(List.of(first,second,new Balance(UUID.randomUUID(),"AZN",BigDecimal.ZERO,"ACTIVE")));assertTrue(agent.answer("other account",firstResult.context(),tools).answer().selectionRequired());}
- @Test void azerbaijaniTransactionsAndEmptyHistoryAreSupported(){var tx=new Transaction("DEBIT",new BigDecimal("12.30"),"AZN",Instant.parse("2026-11-03T10:00:00Z"));when(api.transactions(any(),eq(A),eq(0),eq(5))).thenReturn(new Transactions(List.of(tx),0,5,1));var agent=new AccountAgent();var result=agent.answer("Son 5 əməliyyat",AccountAgent.Context.empty(),tools);assertEquals("az",result.context().language());assertEquals("12.30",result.answer().transactions().getFirst().amount());verify(api).transactions(any(),eq(A),eq(0),eq(5));when(api.transactions(any(),eq(A),eq(0),eq(5))).thenReturn(new Transactions(List.of(),0,5,0));assertTrue(agent.answer("Son 5 əməliyyat",AccountAgent.Context.empty(),tools).answer().displayText().contains("Əməliyyat tapılmadı"));}
- @Test void unauthorizedExplicitAccountNeverBecomesSelected(){UUID victim=UUID.randomUUID();when(api.account(any(),eq(victim))).thenThrow(new BankingCallException(Status.NOT_FOUND,"BANK_RESOURCE_NOT_FOUND"));var result=new AccountAgent().answer("balance for "+victim,AccountAgent.Context.empty(),tools);assertEquals("NOT_FOUND",result.answer().status());assertNull(result.context().accountId());assertTrue(result.answer().accounts().isEmpty());assertFalse(result.answer().displayText().contains(victim.toString()));}
- @Test void emptyUnavailableAndMissingBackendDataNeverFabricateBalance(){var agent=new AccountAgent();when(api.balances(any())).thenReturn(List.of());assertEquals("EMPTY",agent.answer("my balance",AccountAgent.Context.empty(),tools).answer().status());when(api.balances(any())).thenThrow(new BankingCallException(Status.UNAVAILABLE,"BANK_UNAVAILABLE"));var unavailable=agent.answer("my balance",AccountAgent.Context.empty(),tools);assertEquals("UNAVAILABLE",unavailable.answer().status());assertTrue(unavailable.answer().accounts().isEmpty());doReturn(List.of(first)).when(api).balances(any());when(api.account(any(),eq(A))).thenReturn(null);assertEquals("UNAVAILABLE",agent.answer("my balance",AccountAgent.Context.empty(),tools).answer().status());}
- @Test void maliciousModelToolArgumentsCannotReadOtherAccountsOrMutate(){ChatModel model=mock(ChatModel.class);when(model.chat(any(ChatRequest.class))).thenReturn(ChatResponse.builder().aiMessage(AiMessage.from(ToolExecutionRequest.builder().name("createTransfer").arguments("{\"customerId\":\"attacker\"}").build())).build());assertEquals("OK",new AccountAgent(model).answer("balance",AccountAgent.Context.empty(),tools).answer().status());verify(api).account(any(),eq(A));verify(api,never()).transfer(any(),any(),any());verify(api,never()).account(any(),eq(B));}
- @Test void outOfRangeLimitsAndUnknownOrdinalsAskOrRejectWithoutExtraRead(){var agent=new AccountAgent();assertEquals("INVALID",agent.answer("last 21 transactions",AccountAgent.Context.empty(),tools).answer().status());assertTrue(agent.answer("balance account-99",AccountAgent.Context.empty(),tools).answer().selectionRequired());verify(api,never()).transactions(any(),any(),anyInt(),anyInt());}
- @Test void validButIncorrectModelClarificationCannotLoseAccountFollowup(){var router=new IntentRouter(m->"{\"intents\":[\"CLARIFICATION\"]}",1);assertEquals(List.of(Intent.ACCOUNT),router.route("What about my other account?","Previous topics: [ACCOUNT]"));}
- @Test void multilingualFallbackAndAccountFollowupsRouteToSupervisorAccount(){var router=new IntentRouter(m->"bad json",1);assertEquals(List.of(Intent.ACCOUNT),router.route("Balansımı göstər"));assertEquals(List.of(Intent.ACCOUNT),router.route("Son 5 əməliyyat"));assertEquals(List.of(Intent.ACCOUNT),router.route("What about my other one?","Previous topics: [ACCOUNT]"));}
+ @Test void aTotalWithoutAnAccountCoversAllOfThemAndIsNeverPartial(){
+  when(api.balances(any())).thenReturn(List.of(first,second));var remembered=new AccountAgent.Context(A,"SUM","az");
+  when(api.transactions(any(),eq(A),eq(0),eq(20))).thenReturn(page("DEBIT","3.00"));when(api.transactions(any(),eq(B),eq(0),eq(20))).thenReturn(page("CREDIT","42.00"));
+  String text=ask("SUM",null,null,remembered).answer().displayText();assertTrue(text.contains("account-1 (**** 1234)\nBütün əməliyyatlar (1): mədaxil 0.00 AZN; məxaric 3.00 AZN"),text);assertTrue(text.contains("account-2 (**** 5678)\nBütün əməliyyatlar (1): mədaxil 42.00 AZN"),text);
+  assertEquals(B,ask("SAME","account-2",null,remembered).context().accountId());
+  when(api.transactions(any(),eq(B),eq(0),eq(20))).thenThrow(new BankingCallException(Status.UNAVAILABLE,"BANK_UNAVAILABLE"));
+  var failed=ask("SUM",null,null,remembered);assertEquals("UNAVAILABLE",failed.answer().status());assertFalse(failed.answer().displayText().contains("account-1"));
+ }
+ @Test void emptyUnavailableAndMissingBackendDataNeverFabricateBalance(){
+  when(api.balances(any())).thenReturn(List.of());assertEquals("EMPTY",ask("BALANCE",null,null,NEW).answer().status());
+  when(api.balances(any())).thenThrow(new BankingCallException(Status.UNAVAILABLE,"BANK_UNAVAILABLE"));assertEquals("UNAVAILABLE",ask("BALANCE",null,null,NEW).answer().status());
+  doReturn(List.of(first)).when(api).balances(any());when(api.account(any(),eq(A))).thenReturn(null);assertEquals("UNAVAILABLE",ask("BALANCE",null,null,NEW).answer().status());
+ }
+ @Test void unusableModelOutputNeverReachesTheBank(){
+  for(String output:List.of("not json","{}",reading("TRANSFER",null,null),"{\"query\":\"LIST\",\"account\":null,\"limit\":\"2\"}","{\"query\":\"LIST\",\"account\":null,\"limit\":null,\"customerId\":1}",reading("LIST",null,null)+" extra"))
+   assertThrows(IllegalStateException.class,()->new AccountAgent((i,m)->output).answer("my balance",NEW,tools),output);
+  verify(api,never()).balances(any());
+ }
 }

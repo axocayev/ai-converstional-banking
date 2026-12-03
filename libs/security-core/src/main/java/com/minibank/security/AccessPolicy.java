@@ -29,6 +29,9 @@ public final class AccessPolicy {
         if (path.matches("/api/v1/knowledge/documents/[0-9a-fA-F-]{36}(/(versions|reindex))?"))
             return (get && !path.endsWith("/reindex") || method.equals("DELETE") && !path.endsWith("/versions") && !path.endsWith("/reindex") || method.equals("POST") && (path.endsWith("/versions") || path.endsWith("/reindex"))) && permit(jwt,"ADMIN","knowledge:manage");
         if ((path.equals("/api/v1/ai/sessions") || path.matches("/api/v1/ai/sessions/[0-9a-fA-F-]{36}/messages")) && get) return customer(jwt);
+        if (path.equals("/api/v1/ai/memory")) return (get || method.equals("DELETE")) && customer(jwt);
+        if (path.equals("/api/v1/ai/memory/options")) return method.equals("PUT") && customer(jwt);
+        if (path.matches("/api/v1/ai/memory/facts/[0-9a-fA-F-]{36}")) return method.equals("DELETE") && customer(jwt);
         if(path.equals("/api/v1/ai/health") || path.equals("/api/v1/ai/chat")) return (get && path.endsWith("/health") || method.equals("POST") && path.endsWith("/chat")) && (customer(jwt) || permit(jwt,"BANK_OPERATOR","applications:review") || permit(jwt,"ADMIN","products:manage"));
         boolean post = method.equals("POST");
         if (internalAllowed && path.equals("/internal/v1/customer-identities/resolve")) {
