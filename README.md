@@ -36,10 +36,13 @@ Stop with `docker compose down`; named volumes retain data. To intentionally era
 
 | Path | Responsibility |
 | --- | --- |
-| `apps/api-gateway` | Reactive JWT-secured gateway, six static routes |
+| `apps/api-gateway` | Reactive JWT-secured gateway, the entry point for browser API traffic |
 | `services/{customer,account,card,transfer,loan,deposit}-service` | Independently executable applications, owned entities, migrations, tests |
+| `services/ai-orchestrator-service` | AI assistant: chat, agents, memory and transfer approval (optional) |
+| `services/ai-knowledge-service` | Bank document ingestion and retrieval (optional) |
 | `libs/security-core` | Shared JWT validation, authority conversion, role/scope policy; no entities |
 | `libs/service-foundation` | Servlet security, ownership helpers, scoped OAuth clients, errors and correlation |
+| `libs/ai-common`, `libs/ai-banking-tools` | AI contracts and the assistant's permission-checked banking tools |
 | `frontend/internet-banking` | Customer banking workspace plus scoped operator and admin portal |
 | `infra/docker` | Backend Dockerfile and development-only Keycloak realm import |
 | `scripts` | Random local credential generation and full-stack smoke checks |
@@ -47,7 +50,7 @@ Stop with `docker compose down`; named volumes retain data. To intentionally era
 
 ## Ports
 
-All host bindings are restricted to loopback. PostgreSQL and AMQP have no host port mappings. Override `{CUSTOMER,ACCOUNT,CARD,TRANSFER,LOAN,DEPOSIT}_PORT` in private `.env` if a domain-service host port is occupied; internal routing is unchanged. This workspace uses `CUSTOMER_PORT=18081` because another project already occupies 8081.
+All host bindings are restricted to loopback. AMQP has no host port mapping. Override `{CUSTOMER,ACCOUNT,CARD,TRANSFER,LOAN,DEPOSIT}_PORT` in private `.env` if a domain-service host port is occupied; internal routing is unchanged. This workspace uses `CUSTOMER_PORT=18081` because another project already occupies 8081.
 
 | Component | Host URL / port |
 | --- | --- |
@@ -57,6 +60,7 @@ All host bindings are restricted to loopback. PostgreSQL and AMQP have no host p
 | Transfer / Loan / Deposit | 8084 / 8085 / 8086 |
 | Keycloak and administration | http://localhost:8180 |
 | RabbitMQ management | http://localhost:15672 |
+| PostgreSQL | 127.0.0.1:5432, database `minibank`; change with `POSTGRES_PORT` |
 
 Every backend exposes `/actuator/health` without authentication. All `/api/v1/**` endpoints require a bearer token. Gateway health describes the gateway itself; use the smoke script to verify downstream services.
 
@@ -83,6 +87,8 @@ For host builds install **JDK 21** and **Node 22.12+**. Set `JAVA_HOME` to JDK 2
 ```sh
 ./gradlew build                       # All backend jars, cryptographic policy, OAuth-client and application tests
 ./gradlew :services:account-service:test
+docker build -f infra/docker/postgres-vector.Dockerfile -t minibank-postgres-vector:17.6-0.8.2 .
+./gradlew postgresTest                # All PostgreSQL tests; needs Docker and the image above
 ./gradlew :services:account-service:postgresTest   # Concurrency, rollback, replay and ledger integrity
 ./gradlew :services:card-service:postgresTest      # Card HTTP contract, order/approval races and migration
 ./gradlew :services:transfer-service:postgresTest  # Two real HTTP services, separate PostgreSQL databases and recovery
@@ -92,12 +98,13 @@ For host builds install **JDK 21** and **Node 22.12+**. Set `JAVA_HOME` to JDK 2
 ./gradlew :apps:api-gateway:bootJar
 cd frontend/internet-banking
 npm ci
+npm run lint && npm run typecheck
 npm test
 npm run build
 npm run dev                          # http://localhost:5173; /api proxies to :8080
 ```
 
-The Gradle wrapper pins 8.14.3. Backend tests use JUnit Jupiter, ephemeral test-only RSA keys, MockMvc / WebTestClient and Liquibase-managed H2 in PostgreSQL mode. They verify token signature/issuer/audience/lifetime, 401 versus 403, role and scope restrictions, startup, validation, persistence and ownership. No test signing key or token issuer is included in application jars. H2 does not replace PostgreSQL validation: run `python3 scripts/smoke.py` against Compose to test the real databases, broker health, identity, gateway routes, and frontend delivery. No numeric coverage threshold is imposed.
+The Gradle wrapper pins 9.7.1. Backend tests use JUnit Jupiter, ephemeral test-only RSA keys, MockMvc / WebTestClient and Liquibase-managed H2 in PostgreSQL mode. They verify token signature/issuer/audience/lifetime, 401 versus 403, role and scope restrictions, startup, validation, persistence and ownership. No test signing key or token issuer is included in application jars. H2 does not replace PostgreSQL validation: run `python3 scripts/smoke.py` against Compose to test the real databases, broker health, identity, gateway routes, and frontend delivery. No numeric coverage threshold is imposed.
 
 The frontend manifest pins direct versions and commits `package-lock.json`; Docker and local verification use `npm ci`.
 
@@ -133,7 +140,7 @@ See [accounts and ledger](docs/account-ledger.md) for transaction guarantees, de
 
 EPIC-05 adds Standard Debit and Premium Debit products, idempotent orders, scoped operator approval/rejection, simulated issuance/activation, audit and a confirmed RabbitMQ outbox. Set `CARD_EVENTS_ENABLED=false` to retain events without publishing; `CARD_OUTBOX_DELAY_MS` defaults to 2000. Re-run realm provisioning for `cards:approve` and `internal:accounts:cards:validate`. Legacy request rows migrate to orders with their IDs preserved; old `POST /api/v1/cards` is retired. See [card API](docs/openapi/card-service.openapi.json) and [examples](docs/examples/cards.http).
 
-EPIC-06 requires `Idempotency-Key` on transfer creation. It adds stable operation IDs, durable account authorization/outcome receipts, synchronous atomic funds movement, token-free reconciliation of authorized work, and a TransferCompleted outbox. Ambiguous outcomes remain PENDING. See [internal transfers](docs/internal-transfers.md), [OpenAPI](docs/openapi/transfer-service.openapi.json), and [example requests](docs/examples/transfers.http). Legacy request-only transfers become FAILED / LEGACY_NOT_POSTED and are never automatically executed.
+EPIC-06 requires `Idempotency-Key` on transfer creation. It adds stable operation IDs, durable account authorization/outcome receipts, synchronous atomic funds movement, token-free reconciliation of authorized work, and a TransferCompleted outbox. Ambiguous outcomes remain PENDING. A transfer that was never authorized is refused by account-service after `TRANSFER_AUTHORIZATION_TTL` (default 15 minutes) and then fails. See [internal transfers](docs/internal-transfers.md), [OpenAPI](docs/openapi/transfer-service.openapi.json), and [example requests](docs/examples/transfers.http). Legacy request-only transfers become FAILED / LEGACY_NOT_POSTED and are never automatically executed.
 
 EPIC-07 adds Personal/Express loan products, paged applications and loan balances, BigDecimal annuity estimates, immutable rate/decision history, admin/operator approval and safe disbursement reconciliation. See [loan guide](docs/loan-products-applications.md), [OpenAPI](docs/openapi/loan-service.openapi.json), and [requests](docs/examples/loans.http). Reconcile the dev realm for the ADMIN loan authority and loan-service eligibility scope. Old request-only loan rows are archived and never automatically credited. The Loans and staff workspaces use the new APIs.
 
@@ -157,24 +164,27 @@ See [project-wide agent instructions](docs/agent-instructions.md) for architectu
 
 For conversational banking and transfer-approval work, read the repository-local [MiniBank Agents skill](skills/minibank-agents/SKILL.md). Its scope includes trusted tools, English/Azerbaijani parsing, immutable approval actions, recovery, UI behavior and verification.
 
-## Optional AI foundation
+## AI assistant (optional)
 
-Use `docker compose --profile ai up --build -d` for private Ollama, qwen3:8b chat/tool calling and nomic-embed-text embeddings. Read [AI startup, contracts and verification](docs/ai-foundation.md) before enabling the profile; model downloads and inference require additional disk, RAM and startup time.
+The assistant answers questions in English and Azerbaijani about accounts, transfers, loans, deposits and bank documents. It runs on a local [Ollama](https://ollama.com) model.
 
-## AI-02 orchestration
+```sh
+ollama pull qwen3:8b            # Or the model set as AI_CHAT_MODEL in .env
+ollama pull nomic-embed-text
+python3 scripts/init-env.py --upgrade
+docker compose --profile ai up --build -d
+python3 scripts/seed-knowledge.py   # Sample bank documents
+```
 
-The AI chat endpoint now uses subject-bound sessions and real LangGraph4j conditional routing across seven injected read-only mock agents. See [graph diagram, identity rules, retries and tests](docs/ai-orchestration.md). No financial action is executed.
+Allow at least 12 GB of free RAM. The prompts were last checked with `qwen3.5:9b`; other models may understand messages less reliably. See [AI setup and settings](docs/ai-foundation.md).
 
-## AI-03 secure banking tools
+How it works:
 
-See [trusted contexts, delegated OAuth, tool allowlists and read/mutation separation](docs/ai-banking-tools.md). Live read tools use existing service ownership rules; financial operations remain server-only, disabled by default, and excluded from LLM registration.
+- **Understanding:** the model decides what the customer is asking, and Java code validates the result. There is no keyword fallback, so requests fail with an error when the model is down. See [orchestration](docs/ai-orchestration.md).
+- **Accounts:** balances, transactions and totals come only from the banking services. See [account questions](docs/ai-account-agent.md) and [secure banking tools](docs/ai-banking-tools.md).
+- **Transfers:** the assistant only prepares a transfer. Money moves after the customer presses **Confirm transfer**. See [transfer approval](docs/ai-transfer-agent.md).
+- **Loans and deposits:** the assistant shows the customer's products, the bank's offers and where to apply. It never applies for the customer.
+- **Bank documents:** admins upload PDF, DOCX, TXT or Markdown files. Answers are quoted from documents the customer may read, with the source, and follow-up questions work. Passages are sent to the configured chat model, so keep it local. See [documents](docs/ai-knowledge-rag.md) and [answer checks and feedback](docs/ai-feedback-verification.md).
+- **Memory:** customers choose what the assistant remembers and can delete it under **AI assistant → Memory**. See [memory](docs/ai-memory.md).
 
-Local PostgreSQL clients can connect to `127.0.0.1:5432`, database `minibank`, using the credentials in `.env`. Set `POSTGRES_PORT` to change the host port. PostgreSQL is bound to localhost only; its named data volume is preserved when applying port changes.
-
-AI-07 connects the Transfer Agent to durable preparation and explicit human approval. React displays masked previews; only the authenticated confirmation endpoint can execute the immutable action. Stable transfer keys, atomic claims and authoritative receipts protect retries and uncertain outcomes. Generic AI mutation tools remain disabled. See [Transfer Agent approval](docs/ai-transfer-agent.md) for API contracts, recovery, optional bank step-up configuration and tests.
-
-## AI-08 bank documents and pgvector retrieval
-
-Admin-only scanned PDF/DOCX/TXT/Markdown ingestion, versioned publication/reindex/deletion, Ollama embeddings and access-filtered pgvector retrieval are implemented in `ai-knowledge-service`. Chat displays cited excerpts without persisting document text. See [setup, APIs, security and evaluation](docs/ai-knowledge-rag.md) and [OpenAPI](docs/openapi/ai-knowledge.json). Seed with `python3 scripts/seed-knowledge.py`; measure small-set recall with `python3 scripts/evaluate-retrieval.py --hybrid`.
-
-Document answers now use [bounded verification and feedback](docs/ai-feedback-verification.md): one evidence-refinement retry, source checks, owned Helpful/Not helpful votes and an admin review panel. Feedback does not change documents or grant financial authority.
+Known issues: deposit answers in chat show raw data, and `scripts/smoke-ai-accounts.py` fails because the assistant now remembers the last used account.
