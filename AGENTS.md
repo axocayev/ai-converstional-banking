@@ -26,7 +26,7 @@ npm ci
 npm run lint && npm run typecheck && npm test && npm run build
 ```
 
-See [README.md](README.md) to start and seed the full stack.
+See [README.md](README.md) to start and seed the full stack. Update it in the same change whenever features, setup, configuration, commands or known issues change.
 
 ## Coding Style
 
